@@ -87,48 +87,87 @@ async function seedAdmin(){
 const STYLE_URL='/style.css?v=20261129-cart-ajax';
 const floatingCart=req=>`<a class="floating-cart" href="/cart" aria-label="Shopping cart, ${req.cartCount} items"><span class="floating-cart-label">Cart</span><span class="floating-cart-button"><svg width="29" height="29" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h2l2.2 11.1a2 2 0 0 0 2 1.6h8.9a2 2 0 0 0 1.9-1.4L22 8H6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="20" r="1.5" fill="currentColor"/><circle cx="18" cy="20" r="1.5" fill="currentColor"/></svg><span class="cart-count" aria-hidden="true">${req.cartCount}</span></span></a>`;
 const cartScript=`<script>
-document.addEventListener('submit',async event=>{
- const form=event.target;
- if(!(form instanceof HTMLFormElement))return;
+const showCartMessage=message=>{
+ let toast=document.querySelector('.cart-toast');
+ if(!toast){
+  toast=document.createElement('div');
+  toast.className='cart-toast';
+  toast.setAttribute('role','status');
+  toast.setAttribute('aria-live','polite');
+  document.body.appendChild(toast)
+ }
+ toast.textContent=message;
+ toast.hidden=false;
+ clearTimeout(toast.hideTimer);
+ toast.hideTimer=setTimeout(()=>{toast.hidden=true},3000)
+};
+const submitCartForm=async form=>{
+ if(form.dataset.busy==='true')return;
  const action=new URL(form.action,location.href);
- if(action.origin!==location.origin||action.pathname!='/cart/add')return;
- event.preventDefault();
+ const isAdd=action.pathname==='/cart/add';
+ const isUpdate=action.pathname==='/cart/update';
+ if(action.origin!==location.origin||(!isAdd&&!isUpdate))return;
+ const input=isUpdate?form.querySelector('input[name="qty"]'):null;
+ if(input&&(!input.value||Number(input.value)<1)){input.reportValidity();return}
+ const payload=new URLSearchParams(new FormData(form));
  const button=form.querySelector('button');
  const buttonLabel=button?.textContent||'Add to Cart';
- const showMessage=message=>{
-  let toast=document.querySelector('.cart-toast');
-  if(!toast){
-   toast=document.createElement('div');
-   toast.className='cart-toast';
-   toast.setAttribute('role','status');
-   toast.setAttribute('aria-live','polite');
-   document.body.appendChild(toast)
-  }
-  toast.textContent=message;
-  toast.hidden=false;
-  clearTimeout(toast.hideTimer);
-  toast.hideTimer=setTimeout(()=>{toast.hidden=true},3000)
- };
+ form.dataset.busy='true';
  if(button){button.disabled=true;button.textContent='Adding...'}
+ if(input)input.disabled=true;
  try{
   const response=await fetch(action.href,{
    method:'POST',
    headers:{Accept:'application/json','Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},
-   body:new URLSearchParams(new FormData(form)),
+   body:payload,
    credentials:'same-origin'
   });
   let result;
   try{result=await response.json()}
-  catch(e){throw new Error('Could not read the cart response. Please try again.')}
+  catch(error){throw new Error('Could not read the cart response. Please try again.')}
   if(!response.ok)throw new Error(result.message||'Could not add that item to your cart.');
   document.querySelectorAll('.cart-count').forEach(count=>{count.textContent=String(result.cartCount)});
   document.querySelectorAll('.floating-cart').forEach(cart=>{cart.setAttribute('aria-label','Shopping cart, '+result.cartCount+' items')});
-  showMessage(result.message)
+  if(isUpdate){
+   const row=form.closest('[data-cart-row]');
+   if(result.removed){
+    row?.remove();
+    if(!document.querySelector('[data-cart-row]')){location.reload();return}
+   }else{
+    if(input){input.value=String(result.qty);input.defaultValue=String(result.qty)}
+    const lineSubtotal=row?.querySelector('[data-line-subtotal]');
+    if(lineSubtotal)lineSubtotal.textContent=result.lineSubtotal
+   }
+   const subtotal=document.querySelector('[data-cart-subtotal]');
+   const delivery=document.querySelector('[data-cart-delivery]');
+   const total=document.querySelector('[data-cart-total]');
+   if(subtotal)subtotal.textContent=result.subtotal;
+   if(delivery)delivery.textContent=result.delivery;
+   if(total)total.textContent=result.total
+  }
+  showCartMessage(result.message)
  }catch(error){
-  showMessage(error instanceof Error?error.message:'Could not add that item to your cart.')
+  if(input)input.value=input.defaultValue;
+  showCartMessage(error instanceof Error?error.message:'Could not update your cart.')
  }finally{
+  delete form.dataset.busy;
+  if(input)input.disabled=false;
   if(button){button.disabled=false;button.textContent=buttonLabel}
  }
+};
+document.addEventListener('submit',event=>{
+ const form=event.target;
+ if(!(form instanceof HTMLFormElement))return;
+ const action=new URL(form.action,location.href);
+ if(action.origin!==location.origin||!['/cart/add','/cart/update'].includes(action.pathname))return;
+ event.preventDefault();
+ submitCartForm(form)
+});
+document.addEventListener('change',event=>{
+ const input=event.target;
+ if(!(input instanceof HTMLInputElement)||!input.matches('.cart-quantity'))return;
+ const form=input.form;
+ if(form)submitCartForm(form)
 });
 </script>`;
 const page=(req,title,body,head='')=>`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} | ${esc(SHOP)}</title><link rel="stylesheet" href="${STYLE_URL}">${head}</head><body>
@@ -199,6 +238,20 @@ app.post('/cart/update',async(req,res,next)=>{try{
  const p=rows[0],q=int(req.body.qty);
  if(!p||p.stock<1||q<1)await db.query('DELETE FROM carts WHERE cid=$1 AND product_id=$2',[req.ck,int(req.body.id)]);
  else await db.query('UPDATE carts SET qty=$1 WHERE cid=$2 AND product_id=$3',[Math.min(q,p.stock),req.ck,int(req.body.id)]);
+ if(req.get('accept')?.includes('application/json')){
+  const items=await cartItems(req.ck),item=items.find(row=>Number(row.id)===int(req.body.id));
+  const subtotal=sum(items),deliveryFee=calculateDeliveryFee(items),total=r2(subtotal+deliveryFee);
+  return res.json({
+   message:'Cart updated',
+   cartCount:items.reduce((count,row)=>count+Number(row.qty),0),
+   removed:!item,
+   qty:item?Number(item.qty):0,
+   lineSubtotal:item?M(item.price*item.qty):'',
+   subtotal:M(subtotal),
+   delivery:deliveryFee?M(deliveryFee):'Free',
+   total:M(total)
+  })
+ }
  res.redirect('/cart?msg=Cart+updated')
 }catch(e){next(e)}});
 app.post('/cart/remove',async(req,res,next)=>{try{
@@ -208,9 +261,9 @@ app.post('/cart/remove',async(req,res,next)=>{try{
 app.get('/cart',async(req,res,next)=>{try{
  const it=await cartItems(req.ck);
  const subtotal=sum(it),deliveryFee=calculateDeliveryFee(it),total=r2(subtotal+deliveryFee);
- res.send(page(req,'Cart',`<h1>Your cart</h1>`+(it.length?`<div class="tw"><table><tr><th>Product</th><th>Unit price</th><th>Quantity</th><th>Subtotal</th><th></th></tr>${it.map(i=>`<tr><td><a href="/product/${i.id}">${esc(i.name)}</a></td><td>${M(i.price)}</td>
-<td><form method="post" action="/cart/update" class="row" style="margin:0"><input type="hidden" name="id" value="${i.id}"><input type="number" name="qty" value="${i.qty}" min="0" max="${i.stock}" aria-label="Quantity for ${esc(i.name)}"><button class="btn ghost" style="color:var(--ink)">Update</button></form></td><td>${M(i.price*i.qty)}</td>
-<td><form method="post" action="/cart/remove" style="margin:0"><input type="hidden" name="id" value="${i.id}"><button class="del">Remove</button></form></td></tr>`).join('')}</table></div><div class="card" style="margin-top:12px"><div class="row" style="justify-content:space-between;margin:0"><span>Subtotal</span><span>${M(subtotal)}</span></div><div class="row" style="justify-content:space-between;margin:0"><span>Delivery</span><span>${deliveryFee?M(deliveryFee):'Free'}</span></div><div class="row price" style="justify-content:space-between;margin:0"><span>Total</span><span>${M(total)}</span></div></div>
+ res.send(page(req,'Cart',`<h1>Your cart</h1>`+(it.length?`<div class="tw"><table><tr><th>Product</th><th>Unit price</th><th>Quantity</th><th>Subtotal</th><th></th></tr>${it.map(i=>`<tr data-cart-row="${i.id}"><td><a href="/product/${i.id}">${esc(i.name)}</a></td><td>${M(i.price)}</td>
+<td><form method="post" action="/cart/update" class="row" style="margin:0"><input type="hidden" name="id" value="${i.id}"><input class="cart-quantity" type="number" name="qty" value="${i.qty}" min="1" max="${i.stock}" required aria-label="Quantity for ${esc(i.name)}"></form></td><td><span data-line-subtotal>${M(i.price*i.qty)}</span></td>
+<td><form method="post" action="/cart/remove" style="margin:0"><input type="hidden" name="id" value="${i.id}"><button class="del">Remove</button></form></td></tr>`).join('')}</table></div><div class="card" style="margin-top:12px"><div class="row" style="justify-content:space-between;margin:0"><span>Subtotal</span><span data-cart-subtotal>${M(subtotal)}</span></div><div class="row" style="justify-content:space-between;margin:0"><span>Delivery</span><span data-cart-delivery>${deliveryFee?M(deliveryFee):'Free'}</span></div><div class="row price" style="justify-content:space-between;margin:0"><span>Total</span><span data-cart-total>${M(total)}</span></div></div>
 <div class="row"><a class="btn ghost" href="/">Continue shopping</a><a class="btn acc" href="/checkout">Proceed to Checkout</a></div>`:`<p>Your cart is empty. <a href="/">Browse products</a>.</p>`)))
 }catch(e){next(e)}});
 
