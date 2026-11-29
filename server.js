@@ -29,6 +29,8 @@ const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const int=(v,d=0)=>{const n=parseInt(v,10);return Number.isFinite(n)?n:d};
 const validDate=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&v.slice(0,4)!=='0000'&&!Number.isNaN(Date.parse(v))&&new Date(v+'T00:00:00Z').toISOString().slice(0,10)===v;
 const safeNextPath=value=>{const target=String(value||'');return target.startsWith('/')&&!target.startsWith('//')&&!target.includes('\\')?target:'/'};
+const cartReturnPath=req=>{const url=new URL(req.originalUrl,'http://localhost');url.searchParams.delete('msg');return safeNextPath(url.pathname+url.search)};
+const messageUrl=(url,message)=>`${url}${url.includes('?')?'&':'?'}msg=${encodeURIComponent(message)}`;
 const cookie=(req,k)=>(req.headers.cookie||'').split(';').map(s=>s.trim().split('=')).find(a=>a[0]==k)?.[1];
 const setCookie=(res,k,v,o)=>res.append('Set-Cookie',`${k}=${v}; HttpOnly; Path=/; ${o}${PROD?'; Secure':''}`);
 const fmt=iso=>new Date(iso).toLocaleString('en-GB',{timeZone:process.env.SHOP_TZ||'Asia/Phnom_Penh',dateStyle:'medium',timeStyle:'short'});
@@ -82,8 +84,9 @@ async function seedAdmin(){
  await db.query('INSERT INTO users(email,name,salt,hash,role) VALUES($1,$2,$3,$4,$5)',[email,'Admin',salt,pwHash(pass,salt),'admin']);
  console.log('Admin account ready:',email)}
 
+const floatingCart=req=>`<a class="floating-cart" href="/cart" aria-label="Shopping cart, ${req.cartCount} items"><span class="floating-cart-label">Cart</span><span class="floating-cart-button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h2l2.2 11.1a2 2 0 0 0 2 1.6h8.9a2 2 0 0 0 1.9-1.4L22 8H6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="20" r="1.5" fill="currentColor"/><circle cx="18" cy="20" r="1.5" fill="currentColor"/></svg><span class="cart-count" aria-hidden="true">${req.cartCount}</span></span></a>`;
 const page=(req,title,body,head='')=>`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} | ${esc(SHOP)}</title><link rel="stylesheet" href="/style.css">${head}</head><body>
-<header><div class="wrap"><a class="brand" href="/" style="display:inline-flex;align-items:center;gap:10px"><img src="/img/Metro%20Gear.png" alt="${esc(SHOP)}" style="height:40px;width:auto;max-height:40px;object-fit:contain;border-radius:6px;display:inline-block;vertical-align:middle"><span>${esc(SHOP)}</span></a><nav><a href="/">Home</a><a href="/cart">Cart (${req.cartCount})</a>${req.user?(req.user.role=='admin'?`<a href="/admin/dashboard">Admin panel</a>`:`<a href="/my-orders">My Orders</a>`)+`<form method="post" action="/logout" style="margin:0"><button>Log out (${esc(req.user.name)})</button></form>`:`<a href="/login">Log in</a>`}</nav></div></header><main class="wrap">${flash(req)}${body}</main><footer class="wrap">&copy; ${esc(SHOP)}</footer></body></html>`;
+<header><div class="wrap"><a class="brand" href="/" style="display:inline-flex;align-items:center;gap:10px"><img src="/img/Metro%20Gear.png" alt="${esc(SHOP)}" style="height:40px;width:auto;max-height:40px;object-fit:contain;border-radius:6px;display:inline-block;vertical-align:middle"><span>${esc(SHOP)}</span></a><nav><a href="/">Home</a>${req.user?(req.user.role=='admin'?`<a href="/admin/dashboard">Admin panel</a>`:`<a href="/my-orders">My Orders</a>`)+`<form method="post" action="/logout" style="margin:0"><button>Log out (${esc(req.user.name)})</button></form>`:`<a href="/login">Log in</a>`}</nav></div></header><main class="wrap">${flash(req)}${body}</main><footer class="wrap">&copy; ${esc(SHOP)}</footer>${floatingCart(req)}</body></html>`;
 const apage=(req,title,body)=>`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)} | Admin</title><link rel="stylesheet" href="/style.css"></head><body>
 <header class="no-print"><div class="wrap"><a class="brand" href="/admin/dashboard"><img src="/img/Metro%20Gear.png" alt="${esc(SHOP)}" style="height:40px;width:auto;max-height:40px;object-fit:contain;border-radius:6px;display:inline-block;vertical-align:middle"> Admin</a><nav><a href="/admin/dashboard">Dashboard</a><a href="/admin/products">Products</a><a href="/admin/orders">Order history</a><a href="/admin/reports">Reports</a><a href="/" target="_blank" rel="noopener">View shop</a><form method="post" action="/logout" style="margin:0"><button>Log out</button></form></nav></div></header><main class="wrap">${flash(req)}${body}</main></body></html>`;
 
@@ -96,8 +99,8 @@ app.use(async(req,res,next)=>{try{let c=cookie(req,'cid');if(!/^[a-f0-9]{32}$/.t
  req.cartCount=Number(rows[0].n);next()}catch(e){next(e)}});
 
 /* ---------- PUBLIC PAGES ---------- */
-const card=p=>`<article class="card"><a href="/product/${p.id}"><img src="${esc(p.image_url||'/img/none.svg')}" alt="${esc(p.name)}" loading="lazy"></a><h3><a href="/product/${p.id}">${esc(p.name)}</a></h3><p class="mut">${esc((p.description||'').slice(0,90))}${(p.description||'').length>90?'…':''}</p>${p.free_delivery_count==1?'<p class="mut">Instant free delivery</p>':p.free_delivery_count==2?'<p class="mut">Mix-and-match free delivery</p>':''}<div class="price">${M(p.price)}</div><div>${stockTxt(p.stock)}</div>
-<div class="row"><a class="btn ghost" href="/product/${p.id}">View Details</a><form method="post" action="/cart/add"><input type="hidden" name="id" value="${p.id}"><input type="hidden" name="qty" value="1"><button ${p.stock>0?'':'disabled'}>Add to Cart</button></form></div></article>`;
+const card=(p,returnTo='/')=>`<article class="card"><a href="/product/${p.id}"><img src="${esc(p.image_url||'/img/none.svg')}" alt="${esc(p.name)}" loading="lazy"></a><h3><a href="/product/${p.id}">${esc(p.name)}</a></h3><p class="mut">${esc((p.description||'').slice(0,90))}${(p.description||'').length>90?'…':''}</p>${p.free_delivery_count==1?'<p class="mut">Instant free delivery</p>':p.free_delivery_count==2?'<p class="mut">Mix-and-match free delivery</p>':''}<div class="price">${M(p.price)}</div><div>${stockTxt(p.stock)}</div>
+<div class="row"><a class="btn ghost" href="/product/${p.id}">View Details</a><form method="post" action="/cart/add"><input type="hidden" name="id" value="${p.id}"><input type="hidden" name="qty" value="1"><input type="hidden" name="returnTo" value="${esc(returnTo)}"><button ${p.stock>0?'':'disabled'}>Add to Cart</button></form></div></article>`;
 app.get('/',async(req,res,next)=>{try{const q=String(req.query.q||'').trim(),cat=String(req.query.cat||'').trim(),sort=String(req.query.sort||'new');
  const maxRaw=String(req.query.max||'').trim(),max=maxRaw!==''?Number(maxRaw):NaN;
  const{rows:catRows}=await db.query("SELECT DISTINCT category FROM products WHERE status='active' ORDER BY category");
@@ -114,7 +117,7 @@ app.get('/',async(req,res,next)=>{try{const q=String(req.query.q||'').trim(),cat
 <input type="number" name="max" min="0" step="0.01" placeholder="Max price $" aria-label="Max price" value="${qs('max')}" style="width:130px">
 <select name="sort" aria-label="Sort" onchange="this.form.submit()"><option value="new" ${sort=='new'?'selected':''}>Newest</option><option value="low" ${sort=='low'?'selected':''}>Price: low to high</option><option value="high" ${sort=='high'?'selected':''}>Price: high to low</option></select>
 <button class="btn ghost">Apply</button></form>`;
- res.send(page(req,'Home',`<h1>Our products</h1>${bar}<div class="grid product-grid">${l.map(card).join('')||'<p>No products match. Clear a filter and try again.</p>'}</div>`,`<meta name="description" content="Shop online at ${esc(SHOP)}">`))
+ res.send(page(req,'Home',`<h1>Our products</h1>${bar}<div class="grid product-grid">${l.map(p=>card(p,cartReturnPath(req))).join('')||'<p>No products match. Clear a filter and try again.</p>'}</div>`,`<meta name="description" content="Shop online at ${esc(SHOP)}">`))
 }catch(e){next(e)}});
 
 async function productImages(id,cover){const{rows}=await db.query('SELECT url FROM product_images WHERE product_id=$1 ORDER BY sort,id',[id]);
@@ -128,19 +131,20 @@ app.get('/product/:id',async(req,res,next)=>{try{
 ${imgs.length>1?`<div class="row" style="margin-top:8px">${imgs.map(u2=>`<img src="${esc(u2)}" alt="" class="thumb gthumb" style="width:56px;height:56px;cursor:pointer" onclick="document.getElementById('mainImg').src=this.src">`).join('')}</div>`:''}
 </div><div>
 <h1>${esc(p.name)}</h1><span class="tag">${esc(p.category||'General')}</span>${p.free_delivery_count==1?'<p class="mut">Instant free delivery</p>':p.free_delivery_count==2?'<p class="mut">Mix-and-match free delivery</p>':''}<div class="price" style="font-size:26px">${M(p.price)}</div><p>${stockTxt(p.stock)}</p><p style="white-space:pre-line">${esc(p.description)}</p>
-<form method="post" action="/cart/add"><input type="hidden" name="id" value="${p.id}"><label for="q">Quantity</label><div class="row"><input id="q" type="number" name="qty" value="1" min="1" max="${Math.max(1,p.stock)}" ${p.stock>0?'':'disabled'}><button class="acc" ${p.stock>0?'':'disabled'}>Add to Cart</button></div></form>
+<form method="post" action="/cart/add"><input type="hidden" name="id" value="${p.id}"><input type="hidden" name="returnTo" value="${esc(cartReturnPath(req))}"><label for="q">Quantity</label><div class="row"><input id="q" type="number" name="qty" value="1" min="1" max="${Math.max(1,p.stock)}" ${p.stock>0?'':'disabled'}><button class="acc" ${p.stock>0?'':'disabled'}>Add to Cart</button></div></form>
 <h2>Share this product</h2><div class="row"><a class="btn fb" target="_blank" rel="noopener" href="https://www.facebook.com/sharer/sharer.php?u=${u}">Share on Facebook</a><a class="btn tg" target="_blank" rel="noopener" href="https://t.me/share/url?url=${u}&text=${encodeURIComponent(p.name)}">Share on Telegram</a></div></div></div>`,
  `<meta name="description" content="${esc((p.description||'').slice(0,150))}"><meta property="og:type" content="product"><meta property="og:title" content="${esc(p.name)}"><meta property="og:description" content="${esc((p.description||'').slice(0,150))}"><meta property="og:url" content="${esc(url)}">${img?`<meta property="og:image" content="${esc(img)}">`:''}<link rel="canonical" href="${esc(url)}">`))
 }catch(e){next(e)}});
 
 app.post('/cart/add',async(req,res,next)=>{try{
+ const returnTo=safeNextPath(req.body.returnTo);
  const{rows}=await db.query("SELECT * FROM products WHERE id=$1 AND status='active'",[int(req.body.id)]);
  const p=rows[0];
- if(!p||p.stock<1)return res.redirect('/cart?msg='+encodeURIComponent('That product is not available'));
+ if(!p||p.stock<1)return res.redirect(messageUrl(returnTo,'That product is not available'));
  const{rows:cRows}=await db.query('SELECT qty FROM carts WHERE cid=$1 AND product_id=$2',[req.ck,p.id]);
  const have=cRows[0]?.qty||0,qty=Math.min(p.stock,have+Math.max(1,int(req.body.qty,1)));
  await db.query('INSERT INTO carts VALUES($1,$2,$3) ON CONFLICT(cid,product_id) DO UPDATE SET qty=EXCLUDED.qty',[req.ck,p.id,qty]);
- res.redirect('/cart?msg='+encodeURIComponent(qty<have+int(req.body.qty,1)?'Added. Limited stock available.':'Added to cart'))
+ res.redirect(messageUrl(returnTo,qty<have+int(req.body.qty,1)?'Added. Limited stock available.':'Added to cart'))
 }catch(e){next(e)}});
 app.post('/cart/update',async(req,res,next)=>{try{
  const{rows}=await db.query('SELECT stock FROM products WHERE id=$1',[int(req.body.id)]);
@@ -236,7 +240,7 @@ app.get('/my-orders/:id',async(req,res,next)=>{try{if(!req.user)return res.redir
 /* ---------- LOGIN / REGISTER (shared by customers and admin) ---------- */
 const loginTries={};
 const authPage=(req,title,body)=>`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} | ${esc(SHOP)}</title><link rel="stylesheet" href="/style.css"></head><body>
-<header><div class="wrap"><a class="brand" href="/" style="display:inline-flex;align-items:center;gap:10px"><img src="/img/Metro%20Gear.png" alt="${esc(SHOP)}" style="height:40px;width:auto;max-height:40px;object-fit:contain;border-radius:6px;display:inline-block;vertical-align:middle"><span>${esc(SHOP)}</span></a><nav><a href="/">Home</a><a href="/cart">Cart (${req.cartCount})</a></nav></div></header><main class="wrap" style="max-width:420px">${flash(req)}${body}</main></body></html>`;
+<header><div class="wrap"><a class="brand" href="/" style="display:inline-flex;align-items:center;gap:10px"><img src="/img/Metro%20Gear.png" alt="${esc(SHOP)}" style="height:40px;width:auto;max-height:40px;object-fit:contain;border-radius:6px;display:inline-block;vertical-align:middle"><span>${esc(SHOP)}</span></a><nav><a href="/">Home</a></nav></div></header><main class="wrap" style="max-width:420px">${flash(req)}${body}</main>${floatingCart(req)}</body></html>`;
 const loginForm=(req,err='')=>authPage(req,'Log in',`<h1>Log in</h1>${err?`<p class="err" role="alert">${esc(err)}</p>`:''}
 <form method="post" action="/login" class="card"><input type="hidden" name="next" value="${esc(req.query.next||'')}">
 <label for="e" style="margin-top:0">Email</label><input id="e" type="email" name="email" required autocomplete="username">

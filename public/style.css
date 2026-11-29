@@ -4,6 +4,14 @@
 header{background:var(--ink)}header .wrap{display:flex;align-items:center;gap:8px;padding-top:12px;padding-bottom:12px;flex-wrap:wrap}
 header a,header button{color:#fff;text-decoration:none;padding:6px 10px;border-radius:6px;background:none;border:0;font:inherit;cursor:pointer}header a:hover,header button:hover{background:rgba(255,255,255,.18)}
 .brand{font-size:22px;font-weight:800;color:var(--acc)!important;margin-right:auto;display:inline-flex;align-items:center;gap:10px}.brand img{height:40px;width:auto;max-height:40px;object-fit:contain;border-radius:6px;display:inline-block;vertical-align:middle}nav{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+.floating-cart{position:fixed;right:22px;bottom:22px;z-index:1000;display:flex;align-items:center;gap:12px;color:var(--ink);text-decoration:none}
+.floating-cart-label{position:relative;padding:8px 18px;border-radius:999px;background:#fff;box-shadow:0 4px 16px rgba(0,0,0,.22);font-size:17px}
+.floating-cart-label:after{content:"";position:absolute;right:-8px;top:50%;transform:translateY(-50%);border-top:8px solid transparent;border-bottom:8px solid transparent;border-left:9px solid #fff}
+.floating-cart-button{position:relative;width:62px;height:62px;border:2px solid #fff;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--acc);color:var(--ink);box-shadow:0 4px 16px rgba(0,0,0,.3)}
+.floating-cart:hover .floating-cart-button{transform:translateY(-2px);box-shadow:0 6px 18px rgba(0,0,0,.35)}
+.floating-cart-button svg{width:29px;height:29px}
+.cart-count{position:absolute;top:-5px;right:-5px;min-width:24px;height:24px;padding:0 5px;border:2px solid #fff;border-radius:999px;display:flex;align-items:center;justify-content:center;background:var(--bad);color:#fff;font-size:12px;font-weight:800;line-height:1}
+@media(max-width:480px){.floating-cart{right:14px;bottom:14px;gap:8px}.floating-cart-label{padding:7px 14px;font-size:15px}.floating-cart-button{width:56px;height:56px}}
 h1{font-size:28px;margin:0 0 14px}h2{font-size:20px}a{color:var(--ink)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px}
 .product-grid{grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}
