@@ -11,7 +11,9 @@ header a,header button{color:#fff;text-decoration:none;padding:6px 10px;border-r
 .floating-cart:hover .floating-cart-button{transform:translateY(-2px);box-shadow:0 6px 18px rgba(0,0,0,.35)}
 .floating-cart-button svg{width:29px;height:29px}
 .cart-count{position:absolute;top:-5px;right:-5px;min-width:24px;height:24px;padding:0 5px;border:2px solid #fff;border-radius:999px;display:flex;align-items:center;justify-content:center;background:var(--bad);color:#fff;font-size:12px;font-weight:800;line-height:1}
-@media(max-width:480px){.floating-cart{right:14px;bottom:14px;gap:8px}.floating-cart-label{padding:7px 14px;font-size:15px}.floating-cart-button{width:56px;height:56px}}
+.cart-toast{position:fixed;right:22px;bottom:96px;z-index:1001;max-width:calc(100vw - 32px);padding:10px 14px;border-radius:8px;background:var(--ink);color:#fff;box-shadow:0 4px 16px rgba(0,0,0,.25)}
+.cart-toast[hidden]{display:none}
+@media(max-width:480px){.floating-cart{right:14px;bottom:14px;gap:8px}.floating-cart-label{padding:7px 14px;font-size:15px}.floating-cart-button{width:56px;height:56px}.cart-toast{right:14px;bottom:82px}}
 h1{font-size:28px;margin:0 0 14px}h2{font-size:20px}a{color:var(--ink)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px}
 .product-grid{grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}

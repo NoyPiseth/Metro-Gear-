@@ -84,10 +84,55 @@ async function seedAdmin(){
  await db.query('INSERT INTO users(email,name,salt,hash,role) VALUES($1,$2,$3,$4,$5)',[email,'Admin',salt,pwHash(pass,salt),'admin']);
  console.log('Admin account ready:',email)}
 
-const STYLE_URL='/style.css?v=20261129-cart';
+const STYLE_URL='/style.css?v=20261129-cart-ajax';
 const floatingCart=req=>`<a class="floating-cart" href="/cart" aria-label="Shopping cart, ${req.cartCount} items"><span class="floating-cart-label">Cart</span><span class="floating-cart-button"><svg width="29" height="29" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h2l2.2 11.1a2 2 0 0 0 2 1.6h8.9a2 2 0 0 0 1.9-1.4L22 8H6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="20" r="1.5" fill="currentColor"/><circle cx="18" cy="20" r="1.5" fill="currentColor"/></svg><span class="cart-count" aria-hidden="true">${req.cartCount}</span></span></a>`;
+const cartScript=`<script>
+document.addEventListener('submit',async event=>{
+ const form=event.target;
+ if(!(form instanceof HTMLFormElement))return;
+ const action=new URL(form.action,location.href);
+ if(action.origin!==location.origin||action.pathname!='/cart/add')return;
+ event.preventDefault();
+ const button=form.querySelector('button');
+ const buttonLabel=button?.textContent||'Add to Cart';
+ const showMessage=message=>{
+  let toast=document.querySelector('.cart-toast');
+  if(!toast){
+   toast=document.createElement('div');
+   toast.className='cart-toast';
+   toast.setAttribute('role','status');
+   toast.setAttribute('aria-live','polite');
+   document.body.appendChild(toast)
+  }
+  toast.textContent=message;
+  toast.hidden=false;
+  clearTimeout(toast.hideTimer);
+  toast.hideTimer=setTimeout(()=>{toast.hidden=true},3000)
+ };
+ if(button){button.disabled=true;button.textContent='Adding...'}
+ try{
+  const response=await fetch(action.href,{
+   method:'POST',
+   headers:{Accept:'application/json','Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},
+   body:new URLSearchParams(new FormData(form)),
+   credentials:'same-origin'
+  });
+  let result;
+  try{result=await response.json()}
+  catch(e){throw new Error('Could not read the cart response. Please try again.')}
+  if(!response.ok)throw new Error(result.message||'Could not add that item to your cart.');
+  document.querySelectorAll('.cart-count').forEach(count=>{count.textContent=String(result.cartCount)});
+  document.querySelectorAll('.floating-cart').forEach(cart=>{cart.setAttribute('aria-label','Shopping cart, '+result.cartCount+' items')});
+  showMessage(result.message)
+ }catch(error){
+  showMessage(error instanceof Error?error.message:'Could not add that item to your cart.')
+ }finally{
+  if(button){button.disabled=false;button.textContent=buttonLabel}
+ }
+});
+</script>`;
 const page=(req,title,body,head='')=>`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} | ${esc(SHOP)}</title><link rel="stylesheet" href="${STYLE_URL}">${head}</head><body>
-<header><div class="wrap"><a class="brand" href="/" style="display:inline-flex;align-items:center;gap:10px"><img src="/img/Metro%20Gear.png" alt="${esc(SHOP)}" style="height:40px;width:auto;max-height:40px;object-fit:contain;border-radius:6px;display:inline-block;vertical-align:middle"><span>${esc(SHOP)}</span></a><nav><a href="/">Home</a>${req.user?(req.user.role=='admin'?`<a href="/admin/dashboard">Admin panel</a>`:`<a href="/my-orders">My Orders</a>`)+`<form method="post" action="/logout" style="margin:0"><button>Log out (${esc(req.user.name)})</button></form>`:`<a href="/login">Log in</a>`}</nav></div></header><main class="wrap">${flash(req)}${body}</main><footer class="wrap">&copy; ${esc(SHOP)}</footer>${floatingCart(req)}</body></html>`;
+<header><div class="wrap"><a class="brand" href="/" style="display:inline-flex;align-items:center;gap:10px"><img src="/img/Metro%20Gear.png" alt="${esc(SHOP)}" style="height:40px;width:auto;max-height:40px;object-fit:contain;border-radius:6px;display:inline-block;vertical-align:middle"><span>${esc(SHOP)}</span></a><nav><a href="/">Home</a>${req.user?(req.user.role=='admin'?`<a href="/admin/dashboard">Admin panel</a>`:`<a href="/my-orders">My Orders</a>`)+`<form method="post" action="/logout" style="margin:0"><button>Log out (${esc(req.user.name)})</button></form>`:`<a href="/login">Log in</a>`}</nav></div></header><main class="wrap">${flash(req)}${body}</main><footer class="wrap">&copy; ${esc(SHOP)}</footer>${cartScript}${floatingCart(req)}</body></html>`;
 const apage=(req,title,body)=>`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)} | Admin</title><link rel="stylesheet" href="${STYLE_URL}"></head><body>
 <header class="no-print"><div class="wrap"><a class="brand" href="/admin/dashboard"><img src="/img/Metro%20Gear.png" alt="${esc(SHOP)}" style="height:40px;width:auto;max-height:40px;object-fit:contain;border-radius:6px;display:inline-block;vertical-align:middle"> Admin</a><nav><a href="/admin/dashboard">Dashboard</a><a href="/admin/products">Products</a><a href="/admin/orders">Order history</a><a href="/admin/reports">Reports</a><a href="/" target="_blank" rel="noopener">View shop</a><form method="post" action="/logout" style="margin:0"><button>Log out</button></form></nav></div></header><main class="wrap">${flash(req)}${body}</main></body></html>`;
 
@@ -139,13 +184,15 @@ ${imgs.length>1?`<div class="row" style="margin-top:8px">${imgs.map(u2=>`<img sr
 
 app.post('/cart/add',async(req,res,next)=>{try{
  const returnTo=safeNextPath(req.body.returnTo);
+ const wantsJson=req.get('accept')?.includes('application/json');
+ const respond=(status,message,cartCount=req.cartCount)=>wantsJson?res.status(status).json({message,cartCount}):res.redirect(messageUrl(returnTo,message));
  const{rows}=await db.query("SELECT * FROM products WHERE id=$1 AND status='active'",[int(req.body.id)]);
  const p=rows[0];
- if(!p||p.stock<1)return res.redirect(messageUrl(returnTo,'That product is not available'));
+ if(!p||p.stock<1)return respond(400,'That product is not available');
  const{rows:cRows}=await db.query('SELECT qty FROM carts WHERE cid=$1 AND product_id=$2',[req.ck,p.id]);
  const have=cRows[0]?.qty||0,qty=Math.min(p.stock,have+Math.max(1,int(req.body.qty,1)));
  await db.query('INSERT INTO carts VALUES($1,$2,$3) ON CONFLICT(cid,product_id) DO UPDATE SET qty=EXCLUDED.qty',[req.ck,p.id,qty]);
- res.redirect(messageUrl(returnTo,qty<have+int(req.body.qty,1)?'Added. Limited stock available.':'Added to cart'))
+ return respond(200,qty<have+int(req.body.qty,1)?'Added. Limited stock available.':'Added to cart',Number(req.cartCount||0)+qty-have)
 }catch(e){next(e)}});
 app.post('/cart/update',async(req,res,next)=>{try{
  const{rows}=await db.query('SELECT stock FROM products WHERE id=$1',[int(req.body.id)]);
