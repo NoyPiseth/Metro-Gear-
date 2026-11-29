@@ -2,7 +2,7 @@
 const express=require('express'),{Pool}=require('pg'),crypto=require('crypto'),path=require('path'),fs=require('fs');
 // Load a local .env file if present (for running on your own computer; on Render use the Environment tab instead)
 try{for(const l of fs.readFileSync(path.join(__dirname,'.env'),'utf8').split(/\r?\n/)){const m=l.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);if(m&&!(m[1] in process.env))process.env[m[1]]=m[2].replace(/^["']|["']$/g,'')}}catch(e){}
-const SHOP=process.env.SHOP_NAME||'Metro Gear',PROD=process.env.NODE_ENV=='production',PORT=process.env.PORT||3000;
+const SHOP=process.env.SHOP_NAME||'Metro Gear',SHOP_PHONE=process.env.SHOP_PHONE||'099986184',PROD=process.env.NODE_ENV=='production',PORT=process.env.PORT||3000;
 const db=new Pool({connectionString:process.env.DATABASE_URL,ssl:{rejectUnauthorized:false}});
 async function initDb(){
  await db.query(`
@@ -296,7 +296,7 @@ app.get('/checkout',async(req,res,next)=>{try{
 }catch(e){next(e)}});
 function telegramInvoiceText(o,it){
  const deliveryFee=Number(o.delivery_fee??o.deliveryFee??calculateDeliveryFee(it));
- return[`លេខអ្នកផ្ញើរ: ${o.phone}`,`ឈ្មោះអ្នកទទួល: ${o.customer_name}`,`ទីតាំង: ${o.address}`,'','Items:',
+ return[`លេខអ្នកផ្ញើរ: ${SHOP_PHONE}`,`លេខអ្នកទទួល: ${o.phone}`,`ឈ្មោះអ្នកទទួល: ${o.customer_name}`,`ទីតាំង: ${o.address}`,'','Items:',
   ...it.map(i=>`- ${i.name}: ${i.qty} * ${M(i.price)} = ${M(i.price*i.qty)}`),'',`Subtotal: ${M(sum(it))}`,`Delivery: ${deliveryFee?M(deliveryFee):'Free'}`,`តម្លៃសរុប: ${M(o.total)}`].join('\n')}
 app.post('/checkout',async(req,res,next)=>{try{
  const it=await cartItems(req.ck);if(!it.length)return res.redirect('/cart?msg=Your+cart+is+empty');
