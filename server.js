@@ -84,7 +84,7 @@ async function seedAdmin(){
  await db.query('INSERT INTO users(email,name,salt,hash,role) VALUES($1,$2,$3,$4,$5)',[email,'Admin',salt,pwHash(pass,salt),'admin']);
  console.log('Admin account ready:',email)}
 
-const STYLE_URL='/style.css?v=20261129-cart-ajax';
+const STYLE_URL='/style.css?v=20261129-gallery-nav';
 const floatingCart=req=>`<a class="floating-cart" href="/cart" aria-label="Shopping cart, ${req.cartCount} items"><span class="floating-cart-label">Cart</span><span class="floating-cart-button"><svg width="29" height="29" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h2l2.2 11.1a2 2 0 0 0 2 1.6h8.9a2 2 0 0 0 1.9-1.4L22 8H6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="20" r="1.5" fill="currentColor"/><circle cx="18" cy="20" r="1.5" fill="currentColor"/></svg><span class="cart-count" aria-hidden="true">${req.cartCount}</span></span></a>`;
 const cartScript=`<script>
 const showCartMessage=message=>{
@@ -169,6 +169,17 @@ document.addEventListener('change',event=>{
  const form=input.form;
  if(form)submitCartForm(form)
 });
+document.addEventListener('click',event=>{
+ const arrow=event.target instanceof Element?event.target.closest('.gallery-arrow'):null;
+ if(!arrow)return;
+ const gallery=arrow.closest('.product-gallery');
+ const main=gallery?.querySelector('#mainImg');
+ const images=gallery?Array.from(gallery.querySelectorAll('.gthumb')):[];
+ if(!main||!images.length)return;
+ const current=images.findIndex(image=>image.src===main.src);
+ const step=Number(arrow.dataset.galleryStep)||1;
+ main.src=images[(current+step+images.length)%images.length].src
+});
 </script>`;
 const page=(req,title,body,head='')=>`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} | ${esc(SHOP)}</title><link rel="stylesheet" href="${STYLE_URL}">${head}</head><body>
 <header><div class="wrap"><a class="brand" href="/" style="display:inline-flex;align-items:center;gap:10px"><img src="/img/Metro%20Gear.png" alt="${esc(SHOP)}" style="height:40px;width:auto;max-height:40px;object-fit:contain;border-radius:6px;display:inline-block;vertical-align:middle"><span>${esc(SHOP)}</span></a><nav><a href="/">Home</a>${req.user?(req.user.role=='admin'?`<a href="/admin/dashboard">Admin panel</a>`:`<a href="/my-orders">My Orders</a>`)+`<form method="post" action="/logout" style="margin:0"><button>Log out (${esc(req.user.name)})</button></form>`:`<a href="/login">Log in</a>`}</nav></div></header><main class="wrap">${flash(req)}${body}</main><footer class="wrap">&copy; ${esc(SHOP)}</footer>${cartScript}${floatingCart(req)}</body></html>`;
@@ -212,7 +223,9 @@ app.get('/product/:id',async(req,res,next)=>{try{
  const p=rows[0];if(!p)return notFound(req,res);
  const url=(process.env.BASE_URL||`${req.protocol}://${req.get('host')}`)+'/product/'+p.id,img=p.image_url?(/^https?:/.test(p.image_url)?p.image_url:(process.env.BASE_URL||`${req.protocol}://${req.get('host')}`)+p.image_url):'',u=encodeURIComponent(url);
  const imgs=await productImages(p.id,p.image_url);if(!imgs.length)imgs.push('/img/none.svg');
- res.send(page(req,p.name,`<p><a href="/">&larr; Back to products</a></p><div class="two"><div><img id="mainImg" src="${esc(imgs[0])}" alt="${esc(p.name)}" style="width:100%;border-radius:10px;aspect-ratio:1/1;object-fit:cover">
+ res.send(page(req,p.name,`<p><a href="/">&larr; Back to products</a></p><div class="two"><div><div class="product-gallery" aria-label="Product photos"><img id="mainImg" src="${esc(imgs[0])}" alt="${esc(p.name)}" style="width:100%;border-radius:10px;aspect-ratio:1/1;object-fit:cover">
+${imgs.length>1?`<button type="button" class="gallery-arrow gallery-prev" data-gallery-step="-1" aria-label="Previous photo"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button type="button" class="gallery-arrow gallery-next" data-gallery-step="1" aria-label="Next photo"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`:''}
+</div>
 ${imgs.length>1?`<div class="row" style="margin-top:8px">${imgs.map(u2=>`<img src="${esc(u2)}" alt="" class="thumb gthumb" style="width:56px;height:56px;cursor:pointer" onclick="document.getElementById('mainImg').src=this.src">`).join('')}</div>`:''}
 </div><div>
 <h1>${esc(p.name)}</h1><span class="tag">${esc(p.category||'General')}</span>${p.free_delivery_count==1?'<p class="mut">Instant free delivery</p>':p.free_delivery_count==2?'<p class="mut">Mix-and-match free delivery</p>':''}<div class="price" style="font-size:26px">${M(p.price)}</div><p>${stockTxt(p.stock)}</p><p style="white-space:pre-line">${esc(p.description)}</p>
@@ -283,8 +296,8 @@ app.get('/checkout',async(req,res,next)=>{try{
 }catch(e){next(e)}});
 function telegramInvoiceText(o,it){
  const deliveryFee=Number(o.delivery_fee??o.deliveryFee??calculateDeliveryFee(it));
- return[`New order #${o.id} - ${SHOP}`,`Name: ${o.customer_name}`,`Phone: ${o.phone}`,`Address: ${o.address}`,'','Items:',
-  ...it.map(i=>`- ${i.name} x${i.qty} @ ${M(i.price)} = ${M(i.price*i.qty)}`),'',`Subtotal: ${M(sum(it))}`,`Delivery: ${deliveryFee?M(deliveryFee):'Free'}`,`Total: ${M(o.total)}`].join('\n')}
+ return[`លេខអ្នកផ្ញើរ: ${o.phone}`,`ឈ្មោះអ្នកទទួល: ${o.customer_name}`,`ទីតាំង: ${o.address}`,'','Items:',
+  ...it.map(i=>`- ${i.name}: ${i.qty} * ${M(i.price)} = ${M(i.price*i.qty)}`),'',`Subtotal: ${M(sum(it))}`,`Delivery: ${deliveryFee?M(deliveryFee):'Free'}`,`តម្លៃសរុប: ${M(o.total)}`].join('\n')}
 app.post('/checkout',async(req,res,next)=>{try{
  const it=await cartItems(req.ck);if(!it.length)return res.redirect('/cart?msg=Your+cart+is+empty');
  const b=req.body,v={name:String(b.name||'').trim(),phone:String(b.phone||'').trim(),address:String(b.address||'').trim()},errs=[];
