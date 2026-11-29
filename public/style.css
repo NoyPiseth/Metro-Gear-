@@ -6,6 +6,7 @@ header a,header button{color:#fff;text-decoration:none;padding:6px 10px;border-r
 .brand{font-size:22px;font-weight:800;color:var(--acc)!important;margin-right:auto;display:inline-flex;align-items:center;gap:10px}.brand img{height:40px;width:auto;max-height:40px;object-fit:contain;border-radius:6px;display:inline-block;vertical-align:middle}nav{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
 h1{font-size:28px;margin:0 0 14px}h2{font-size:20px}a{color:var(--ink)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:16px}
+.product-grid{grid-template-columns:repeat(auto-fill,minmax(220px,1fr))}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px}.card img{width:100%;aspect-ratio:1/1;object-fit:contain;background:#fff;border-radius:6px;display:block}
 .card h3{margin:6px 0 2px;font-size:17px}.card h3 a{text-decoration:none}
 .mut{color:var(--mut);font-size:14px}.price{font-weight:800;font-size:18px}.ok{color:var(--ok)}.warn{color:#8a5a00}.bad{color:var(--bad)}
@@ -17,6 +18,17 @@ input,textarea,select{font:inherit;width:100%;padding:8px 10px;border:1px solid 
 input[type=number]{width:90px}.row form{margin:0}input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid var(--acc);outline-offset:1px}
 table{border-collapse:collapse;width:100%;background:var(--card)}th,td{text-align:left;padding:10px;border-bottom:1px solid var(--line);vertical-align:middle}th{background:#f1efed}.tw{overflow-x:auto;border:1px solid var(--line);border-radius:10px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:24px}@media(max-width:700px){.two{grid-template-columns:1fr}}
+@media(max-width:767px){
+ .product-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ .product-grid>.card{min-width:0;padding:8px}
+ .product-grid>.card img{aspect-ratio:4/3}
+ .product-grid>.card h3{font-size:15px;line-height:1.25;overflow-wrap:anywhere}
+ .product-grid>.card .mut{font-size:12px;line-height:1.35}
+ .product-grid>.card .price{font-size:16px}
+ .product-grid>.card .row{gap:6px;margin-top:8px}
+ .product-grid>.card .row>a,.product-grid>.card .row>form{flex:1 1 100%;min-width:0;text-align:center}
+ .product-grid>.card .row>form button{width:100%;padding:7px 8px;font-size:13px}
+}
 .flash{background:#fff4d6;border:1px solid var(--acc);padding:8px 12px;border-radius:6px}.err{background:#fde7e5;border:1px solid var(--bad);padding:8px 12px;border-radius:6px;color:var(--bad)}
 .success{background:#e2f5ea;border:1px solid var(--ok);padding:14px;border-radius:10px}.tag{border:1px solid var(--line);border-radius:20px;padding:1px 10px;font-size:13px}.thumb{width:48px;height:48px;border-radius:6px;object-fit:cover}
 .qr{text-align:center}
