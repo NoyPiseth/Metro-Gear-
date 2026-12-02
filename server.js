@@ -91,7 +91,7 @@ async function seedAdmin(){
  await db.query('INSERT INTO users(email,name,salt,hash,role) VALUES($1,$2,$3,$4,$5)',[email,'Admin',salt,pwHash(pass,salt),'admin']);
  console.log('Admin account ready:',email)}
 
-const STYLE_URL='/style.css?v=20261202-product-details-navigation';
+const STYLE_URL='/style.css?v=20261202-product-details-back-button';
 const floatingCart=req=>`<a class="floating-cart" href="/cart" aria-label="Shopping cart, ${req.cartCount} items"><span class="floating-cart-label">Cart</span><span class="floating-cart-button"><svg width="29" height="29" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h2l2.2 11.1a2 2 0 0 0 2 1.6h8.9a2 2 0 0 0 1.9-1.4L22 8H6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="20" r="1.5" fill="currentColor"/><circle cx="18" cy="20" r="1.5" fill="currentColor"/></svg><span class="cart-count" aria-hidden="true">${req.cartCount}</span></span></a>`;
 const cartScript=`<script>
 const showCartMessage=message=>{
@@ -211,22 +211,11 @@ document.addEventListener('click',event=>{
  sessionStorage.setItem('product-list-return-url',location.pathname+location.search);
  sessionStorage.setItem('product-list-return-scroll',String(window.scrollY))
 });
-document.addEventListener('click',event=>{
- const link=event.target instanceof Element?event.target.closest('.back-products'):null;
- if(!link||!document.referrer)return;
- const target=new URL(link.href,location.href),referrer=new URL(document.referrer);
- const targetPath=target.pathname+target.search;
- if(target.origin!==location.origin||referrer.origin!==location.origin||!/^\\/product\\/\\d+$/.test(referrer.pathname)||sessionStorage.getItem('product-list-return-url')!==targetPath)return;
- event.preventDefault();
- sessionStorage.setItem('product-list-restore-url',targetPath);
- window.history.back()
-});
 window.addEventListener('pageshow',()=>{
- if(sessionStorage.getItem('product-list-restore-url')!==location.pathname+location.search)return;
+ if(sessionStorage.getItem('product-list-return-url')!==location.pathname+location.search)return;
  const scrollY=Number(sessionStorage.getItem('product-list-return-scroll'));
  sessionStorage.removeItem('product-list-return-url');
  sessionStorage.removeItem('product-list-return-scroll');
- sessionStorage.removeItem('product-list-restore-url');
  if(Number.isFinite(scrollY))requestAnimationFrame(()=>{
   window.scrollTo(0,scrollY);
   history.scrollRestoration='auto'
@@ -275,8 +264,7 @@ app.get('/product/:id',async(req,res,next)=>{try{
  const p=rows[0];if(!p)return notFound(req,res);
  const url=(process.env.BASE_URL||`${req.protocol}://${req.get('host')}`)+'/product/'+p.id,img=p.image_url?(/^https?:/.test(p.image_url)?p.image_url:(process.env.BASE_URL||`${req.protocol}://${req.get('host')}`)+p.image_url):'',u=encodeURIComponent(url);
  const imgs=await productImages(p.id,p.image_url);if(!imgs.length)imgs.push('/img/none.svg');
- const returnTo=safeNextPath(req.query.returnTo);
- res.send(page(req,p.name,`<p><a class="back-products" href="${esc(returnTo)}">&larr; Back to products</a></p><div class="two"><div><div class="product-gallery" aria-label="Product photos"><img id="mainImg" src="${esc(imgs[0])}" alt="${esc(p.name)}" style="width:100%;border-radius:10px;aspect-ratio:1/1;object-fit:cover">
+ res.send(page(req,p.name,`<p><button type="button" class="back-products" onclick="window.history.back()">&larr; Back to products</button></p><div class="two"><div><div class="product-gallery" aria-label="Product photos"><img id="mainImg" src="${esc(imgs[0])}" alt="${esc(p.name)}" style="width:100%;border-radius:10px;aspect-ratio:1/1;object-fit:cover">
 ${imgs.length>1?`<button type="button" class="gallery-arrow gallery-prev" data-gallery-step="-1" aria-label="Previous photo"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button type="button" class="gallery-arrow gallery-next" data-gallery-step="1" aria-label="Next photo"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`:''}
 </div>
 ${imgs.length>1?`<div class="row gallery-thumbnails" style="margin-top:8px">${imgs.map((u2,index)=>`<img src="${esc(u2)}" alt="" class="thumb gthumb${index===0?' is-active':''}" ${index===0?'aria-current="true"':''} style="width:56px;height:56px;cursor:pointer">`).join('')}</div>`:''}
