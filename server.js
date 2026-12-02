@@ -91,7 +91,7 @@ async function seedAdmin(){
  await db.query('INSERT INTO users(email,name,salt,hash,role) VALUES($1,$2,$3,$4,$5)',[email,'Admin',salt,pwHash(pass,salt),'admin']);
  console.log('Admin account ready:',email)}
 
-const STYLE_URL='/style.css?v=20261202-product-details';
+const STYLE_URL='/style.css?v=20261202-product-details-navigation';
 const floatingCart=req=>`<a class="floating-cart" href="/cart" aria-label="Shopping cart, ${req.cartCount} items"><span class="floating-cart-label">Cart</span><span class="floating-cart-button"><svg width="29" height="29" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h2l2.2 11.1a2 2 0 0 0 2 1.6h8.9a2 2 0 0 0 1.9-1.4L22 8H6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="20" r="1.5" fill="currentColor"/><circle cx="18" cy="20" r="1.5" fill="currentColor"/></svg><span class="cart-count" aria-hidden="true">${req.cartCount}</span></span></a>`;
 const cartScript=`<script>
 const showCartMessage=message=>{
@@ -203,6 +203,30 @@ document.addEventListener('click',event=>{
  main.addEventListener('error',restore,{once:true});
  main.src=src
 });
+document.addEventListener('click',event=>{
+ if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+ const link=event.target instanceof Element?event.target.closest('a[href^="/product/"]'):null;
+ if(!link||!new URL(link.href,location.href).searchParams.has('returnTo'))return;
+ sessionStorage.setItem('product-list-return-url',location.href);
+ sessionStorage.setItem('product-list-return-scroll',String(window.scrollY))
+});
+document.addEventListener('click',event=>{
+ const link=event.target instanceof Element?event.target.closest('.back-products'):null;
+ if(!link||!document.referrer)return;
+ const target=new URL(link.href,location.href),referrer=new URL(document.referrer);
+ if(referrer.origin!==location.origin||!/^\\/product\\/\\d+$/.test(referrer.pathname)||sessionStorage.getItem('product-list-return-url')!==target.href)return;
+ event.preventDefault();
+ sessionStorage.setItem('product-list-restore-url',target.href);
+ history.back()
+});
+window.addEventListener('pageshow',()=>{
+ if(sessionStorage.getItem('product-list-restore-url')!==location.href)return;
+ const scrollY=Number(sessionStorage.getItem('product-list-return-scroll'));
+ sessionStorage.removeItem('product-list-return-url');
+ sessionStorage.removeItem('product-list-return-scroll');
+ sessionStorage.removeItem('product-list-restore-url');
+ if(Number.isFinite(scrollY))requestAnimationFrame(()=>window.scrollTo(0,scrollY))
+});
 </script>`;
 const page=(req,title,body,head='')=>`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} | ${esc(SHOP)}</title><link rel="stylesheet" href="${STYLE_URL}">${head}</head><body>
 <header><div class="wrap"><a class="brand" href="/" style="display:inline-flex;align-items:center;gap:10px"><img src="/img/Metro%20Gear.png" alt="${esc(SHOP)}" style="height:40px;width:auto;max-height:40px;object-fit:contain;border-radius:6px;display:inline-block;vertical-align:middle"><span>${esc(SHOP)}</span></a><nav><a href="/">Home</a>${req.user?(req.user.role=='admin'?`<a href="/admin/dashboard">Admin panel</a>`:`<a href="/my-orders">My Orders</a>`)+`<form method="post" action="/logout" style="margin:0"><button>Log out (${esc(req.user.name)})</button></form>`:`<a href="/login">Log in</a>`}</nav></div></header><main class="wrap">${flash(req)}${body}</main><footer class="wrap">&copy; ${esc(SHOP)}</footer>${cartScript}${floatingCart(req)}</body></html>`;
@@ -252,7 +276,7 @@ ${imgs.length>1?`<button type="button" class="gallery-arrow gallery-prev" data-g
 </div>
 ${imgs.length>1?`<div class="row gallery-thumbnails" style="margin-top:8px">${imgs.map((u2,index)=>`<img src="${esc(u2)}" alt="" class="thumb gthumb${index===0?' is-active':''}" ${index===0?'aria-current="true"':''} style="width:56px;height:56px;cursor:pointer">`).join('')}</div>`:''}
 </div><div>
-<h1>${esc(p.name)}</h1><span class="tag">${esc(p.category||'General')}</span>${deliveryTag(p)}<div class="price" style="font-size:26px">${M(p.price)}</div><p>${stockTxt(p.stock)}</p><p style="white-space:pre-line">${esc(p.description)}</p>
+<h1>${esc(p.name)}</h1><div class="product-badges"><span class="tag">${esc(p.category||'General')}</span>${deliveryTag(p)}</div><div class="price" style="font-size:26px">${M(p.price)}</div><p>${stockTxt(p.stock)}</p><p style="white-space:pre-line">${esc(p.description)}</p>
 <form method="post" action="/cart/add"><input type="hidden" name="id" value="${p.id}"><input type="hidden" name="returnTo" value="${esc(cartReturnPath(req))}"><label for="q">Quantity</label><div class="row"><input id="q" type="number" name="qty" value="1" min="1" max="${Math.max(1,p.stock)}" ${p.stock>0?'':'disabled'}><button class="acc" ${p.stock>0?'':'disabled'}>Add to Cart</button></div></form>
 <h2>Share this product</h2><div class="row"><a class="btn fb" target="_blank" rel="noopener" href="https://www.facebook.com/sharer/sharer.php?u=${u}">Share on Facebook</a><a class="btn tg" target="_blank" rel="noopener" href="https://t.me/share/url?url=${u}&text=${encodeURIComponent(p.name)}">Share on Telegram</a></div></div></div>`,
  `<meta name="description" content="${esc((p.description||'').slice(0,150))}"><meta property="og:type" content="product"><meta property="og:title" content="${esc(p.name)}"><meta property="og:description" content="${esc((p.description||'').slice(0,150))}"><meta property="og:url" content="${esc(url)}">${img?`<meta property="og:image" content="${esc(img)}">`:''}<link rel="canonical" href="${esc(url)}">`))
