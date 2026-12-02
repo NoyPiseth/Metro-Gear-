@@ -91,7 +91,7 @@ async function seedAdmin(){
  await db.query('INSERT INTO users(email,name,salt,hash,role) VALUES($1,$2,$3,$4,$5)',[email,'Admin',salt,pwHash(pass,salt),'admin']);
  console.log('Admin account ready:',email)}
 
-const STYLE_URL='/style.css?v=20261202-product-ui';
+const STYLE_URL='/style.css?v=20261202-product-details';
 const floatingCart=req=>`<a class="floating-cart" href="/cart" aria-label="Shopping cart, ${req.cartCount} items"><span class="floating-cart-label">Cart</span><span class="floating-cart-button"><svg width="29" height="29" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h2l2.2 11.1a2 2 0 0 0 2 1.6h8.9a2 2 0 0 0 1.9-1.4L22 8H6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="20" r="1.5" fill="currentColor"/><circle cx="18" cy="20" r="1.5" fill="currentColor"/></svg><span class="cart-count" aria-hidden="true">${req.cartCount}</span></span></a>`;
 const cartScript=`<script>
 const showCartMessage=message=>{
@@ -191,6 +191,12 @@ document.addEventListener('click',event=>{
   src=images[(current+step+images.length)%images.length].src
  }
  if(src===main.src)return;
+ images.forEach(image=>{
+  const active=image.src===src;
+  image.classList.toggle('is-active',active);
+  if(active)image.setAttribute('aria-current','true');
+  else image.removeAttribute('aria-current')
+ });
  const restore=()=>{main.style.opacity='1'};
  main.style.opacity='0.35';
  main.addEventListener('load',restore,{once:true});
@@ -212,7 +218,7 @@ app.use(async(req,res,next)=>{try{let c=cookie(req,'cid');if(!/^[a-f0-9]{32}$/.t
  req.cartCount=Number(rows[0].n);next()}catch(e){next(e)}});
 
 /* ---------- PUBLIC PAGES ---------- */
-const card=(p,returnTo='/')=>`<article class="card"><a href="/product/${p.id}?returnTo=${encodeURIComponent(returnTo)}"><img src="${esc(p.image_url||'/img/none.svg')}" alt="${esc(p.name)}" loading="lazy"></a><h3><a href="/product/${p.id}?returnTo=${encodeURIComponent(returnTo)}">${esc(p.name)}</a></h3><p class="mut">${esc((p.description||'').slice(0,90))}${(p.description||'').length>90?'…':''}</p>${deliveryTag(p)}<div class="price">${M(p.price)}</div><div>${stockTxt(p.stock)}</div>
+const card=(p,returnTo='/')=>`<article class="card"><a href="/product/${p.id}?returnTo=${encodeURIComponent(returnTo)}"><img src="${esc(p.image_url||'/img/none.svg')}" alt="${esc(p.name)}" loading="lazy"></a><h3><a href="/product/${p.id}?returnTo=${encodeURIComponent(returnTo)}">${esc(p.name)}</a></h3><p class="mut">${esc((p.description||'').slice(0,90))}${(p.description||'').length>90?'…':''}</p><div class="price">${M(p.price)}</div><div>${stockTxt(p.stock)}</div>
 <div class="row"><a class="btn ghost" href="/product/${p.id}?returnTo=${encodeURIComponent(returnTo)}">View Details</a><form method="post" action="/cart/add"><input type="hidden" name="id" value="${p.id}"><input type="hidden" name="qty" value="1"><input type="hidden" name="returnTo" value="${esc(returnTo)}"><button ${p.stock>0?'':'disabled'}>Add to Cart</button></form></div></article>`;
 app.get('/',async(req,res,next)=>{try{const q=String(req.query.q||'').trim(),cat=String(req.query.cat||'').trim(),sort=String(req.query.sort||'new');
  const maxRaw=String(req.query.max||'').trim(),max=maxRaw!==''?Number(maxRaw):NaN;
@@ -229,8 +235,8 @@ app.get('/',async(req,res,next)=>{try{const q=String(req.query.q||'').trim(),cat
 <select name="cat" aria-label="ប្រភេទ" onchange="this.form.submit()"><option value="">ប្រភេទទាំងអស់</option>${cats.map(c=>`<option value="${esc(c)}" ${cat==c?'selected':''}>${esc(c)}</option>`).join('')}</select>
 <input type="number" name="max" min="0" step="0.01" placeholder="តម្លៃអតិបរមា $" aria-label="តម្លៃអតិបរមា" value="${qs('max')}" style="width:130px">
 <select name="sort" aria-label="តម្រៀប" onchange="this.form.submit()"><option value="new" ${sort=='new'?'selected':''}>ថ្មីៗបំផុត</option><option value="low" ${sort=='low'?'selected':''}>តម្លៃ៖ ទាប ទៅ ខ្ពស់</option><option value="high" ${sort=='high'?'selected':''}>តម្លៃ៖ ខ្ពស់ ទៅ ទាប</option></select>
-<button class="btn ghost">អនុវត្ត</button></form>`;
- res.send(page(req,'ផលិតផលរបស់យើង',`<h1>ផលិតផលរបស់យើង</h1>${bar}<div class="grid product-grid">${l.map(p=>card(p,cartReturnPath(req))).join('')||'<p>No products match. Clear a filter and try again.</p>'}</div>`,`<meta name="description" content="Shop online at ${esc(SHOP)}">`))
+<button class="btn ghost">Apply</button></form>`;
+ res.send(page(req,'Our products',`<h1>Our products</h1>${bar}<div class="grid product-grid">${l.map(p=>card(p,cartReturnPath(req))).join('')||'<p>No products match. Clear a filter and try again.</p>'}</div>`,`<meta name="description" content="Shop online at ${esc(SHOP)}">`))
 }catch(e){next(e)}});
 
 async function productImages(id,cover){const{rows}=await db.query('SELECT url FROM product_images WHERE product_id=$1 ORDER BY sort,id',[id]);
@@ -241,10 +247,10 @@ app.get('/product/:id',async(req,res,next)=>{try{
  const url=(process.env.BASE_URL||`${req.protocol}://${req.get('host')}`)+'/product/'+p.id,img=p.image_url?(/^https?:/.test(p.image_url)?p.image_url:(process.env.BASE_URL||`${req.protocol}://${req.get('host')}`)+p.image_url):'',u=encodeURIComponent(url);
  const imgs=await productImages(p.id,p.image_url);if(!imgs.length)imgs.push('/img/none.svg');
  const returnTo=safeNextPath(req.query.returnTo);
- res.send(page(req,p.name,`<p><a href="${esc(returnTo)}">&larr; Back to products</a></p><div class="two"><div><div class="product-gallery" aria-label="Product photos"><img id="mainImg" src="${esc(imgs[0])}" alt="${esc(p.name)}" style="width:100%;border-radius:10px;aspect-ratio:1/1;object-fit:cover">
+ res.send(page(req,p.name,`<p><a class="back-products" href="${esc(returnTo)}">&larr; Back to products</a></p><div class="two"><div><div class="product-gallery" aria-label="Product photos"><img id="mainImg" src="${esc(imgs[0])}" alt="${esc(p.name)}" style="width:100%;border-radius:10px;aspect-ratio:1/1;object-fit:cover">
 ${imgs.length>1?`<button type="button" class="gallery-arrow gallery-prev" data-gallery-step="-1" aria-label="Previous photo"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button type="button" class="gallery-arrow gallery-next" data-gallery-step="1" aria-label="Next photo"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`:''}
 </div>
-${imgs.length>1?`<div class="row" style="margin-top:8px">${imgs.map(u2=>`<img src="${esc(u2)}" alt="" class="thumb gthumb" style="width:56px;height:56px;cursor:pointer">`).join('')}</div>`:''}
+${imgs.length>1?`<div class="row gallery-thumbnails" style="margin-top:8px">${imgs.map((u2,index)=>`<img src="${esc(u2)}" alt="" class="thumb gthumb${index===0?' is-active':''}" ${index===0?'aria-current="true"':''} style="width:56px;height:56px;cursor:pointer">`).join('')}</div>`:''}
 </div><div>
 <h1>${esc(p.name)}</h1><span class="tag">${esc(p.category||'General')}</span>${deliveryTag(p)}<div class="price" style="font-size:26px">${M(p.price)}</div><p>${stockTxt(p.stock)}</p><p style="white-space:pre-line">${esc(p.description)}</p>
 <form method="post" action="/cart/add"><input type="hidden" name="id" value="${p.id}"><input type="hidden" name="returnTo" value="${esc(cartReturnPath(req))}"><label for="q">Quantity</label><div class="row"><input id="q" type="number" name="qty" value="1" min="1" max="${Math.max(1,p.stock)}" ${p.stock>0?'':'disabled'}><button class="acc" ${p.stock>0?'':'disabled'}>Add to Cart</button></div></form>
