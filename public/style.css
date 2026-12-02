@@ -6,6 +6,7 @@ header a,header button{color:#fff;text-decoration:none;padding:6px 10px;border-r
 .brand{font-size:22px;font-weight:800;color:var(--acc)!important;margin-right:auto;display:inline-flex;align-items:center;gap:10px}.brand img{height:40px;width:auto;max-height:40px;object-fit:contain;border-radius:6px;display:inline-block;vertical-align:middle}nav{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
 .floating-cart{position:fixed;right:22px;bottom:22px;z-index:1000;display:flex;align-items:center;gap:12px;color:var(--ink);text-decoration:none}
 .product-gallery{position:relative}
+.product-gallery img{transition:opacity .2s ease}
 .gallery-arrow{position:absolute;top:50%;width:44px;height:56px;padding:0;border:1px solid rgba(255,255,255,.55);border-radius:8px;display:flex;align-items:center;justify-content:center;background:rgba(20,20,20,.38);color:#fff;transform:translateY(-50%);backdrop-filter:blur(2px)}
 .gallery-arrow:hover{background:rgba(20,20,20,.68);transform:translateY(-50%)}
 .gallery-arrow svg{display:block}
@@ -26,6 +27,8 @@ h1{font-size:28px;margin:0 0 14px}h2{font-size:20px}a{color:var(--ink)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px}.card img{width:100%;aspect-ratio:1/1;object-fit:contain;background:#fff;border-radius:6px;display:block}
 .card h3{margin:6px 0 2px;font-size:17px}.card h3 a{text-decoration:none}
 .mut{color:var(--mut);font-size:14px}.price{font-weight:800;font-size:18px}.ok{color:var(--ok)}.warn{color:#8a5a00}.bad{color:var(--bad)}
+.stock-in,.delivery-tier-1{color:#10B981}.stock-out,.delivery-tier-0{color:#EF4444}.delivery-tier-2{color:#F59E0B}
+.delivery-tier{display:inline-block;margin:4px 0;font-size:14px;font-weight:600}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}.bar input,.bar select{width:auto;flex:1 1 160px}
 .btn,button{background:var(--ink);color:#fff;border:0;border-radius:6px;padding:8px 14px;font:inherit;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block}

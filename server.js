@@ -35,7 +35,14 @@ const cookie=(req,k)=>(req.headers.cookie||'').split(';').map(s=>s.trim().split(
 const setCookie=(res,k,v,o)=>res.append('Set-Cookie',`${k}=${v}; HttpOnly; Path=/; ${o}${PROD?'; Secure':''}`);
 const fmt=iso=>new Date(iso).toLocaleString('en-GB',{timeZone:process.env.SHOP_TZ||'Asia/Phnom_Penh',dateStyle:'medium',timeStyle:'short'});
 const flash=req=>req.query.msg?`<p class="flash" role="status">${esc(req.query.msg)}</p>`:'';
-const stockTxt=s=>s<=0?'<span class="bad">Out of stock</span>':'<span class="ok">In stock</span>';
+const stockTxt=s=>s<=0?'<span class="stock-out">អស់ស្តុក</span>':'<span class="stock-in">មានក្នុងស្តុក</span>';
+const deliveryTiers=[
+ {label:'អត់ Free សេវាដឹក',color:'#EF4444'},
+ {label:'Free សេវាដឹក',color:'#10B981'},
+ {label:'ទិញចាប់ពី 2 មុខ Free សេវាដឹក',color:'#F59E0B'}
+];
+const deliveryTier=p=>deliveryTiers[Number(p.free_delivery_count)]||deliveryTiers[0];
+const deliveryTag=p=>`<span class="delivery-tier delivery-tier-${deliveryTiers.indexOf(deliveryTier(p))}">${deliveryTier(p).label}</span>`;
 async function cartItems(cid){const{rows}=await db.query("SELECT p.*,c.qty FROM carts c JOIN products p ON p.id=c.product_id WHERE c.cid=$1 AND p.status='active' ORDER BY p.id",[cid]);return rows}
 const sum=it=>r2(it.reduce((a,i)=>a+i.price*i.qty,0));
 const DELIVERY_FEE=1.5;
@@ -84,7 +91,7 @@ async function seedAdmin(){
  await db.query('INSERT INTO users(email,name,salt,hash,role) VALUES($1,$2,$3,$4,$5)',[email,'Admin',salt,pwHash(pass,salt),'admin']);
  console.log('Admin account ready:',email)}
 
-const STYLE_URL='/style.css?v=20261129-gallery-nav';
+const STYLE_URL='/style.css?v=20261202-product-ui';
 const floatingCart=req=>`<a class="floating-cart" href="/cart" aria-label="Shopping cart, ${req.cartCount} items"><span class="floating-cart-label">Cart</span><span class="floating-cart-button"><svg width="29" height="29" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h2l2.2 11.1a2 2 0 0 0 2 1.6h8.9a2 2 0 0 0 1.9-1.4L22 8H6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="20" r="1.5" fill="currentColor"/><circle cx="18" cy="20" r="1.5" fill="currentColor"/></svg><span class="cart-count" aria-hidden="true">${req.cartCount}</span></span></a>`;
 const cartScript=`<script>
 const showCartMessage=message=>{
@@ -171,14 +178,24 @@ document.addEventListener('change',event=>{
 });
 document.addEventListener('click',event=>{
  const arrow=event.target instanceof Element?event.target.closest('.gallery-arrow'):null;
- if(!arrow)return;
- const gallery=arrow.closest('.product-gallery');
- const main=gallery?.querySelector('#mainImg');
- const images=gallery?Array.from(gallery.querySelectorAll('.gthumb')):[];
+ const thumb=event.target instanceof Element?event.target.closest('.gthumb'):null;
+ if(!arrow&&!thumb)return;
+ const main=document.querySelector('#mainImg');
+ const images=Array.from(document.querySelectorAll('.gthumb'));
  if(!main||!images.length)return;
- const current=images.findIndex(image=>image.src===main.src);
- const step=Number(arrow.dataset.galleryStep)||1;
- main.src=images[(current+step+images.length)%images.length].src
+ let src;
+ if(thumb)src=thumb.src;
+ else{
+  const current=images.findIndex(image=>image.src===main.src);
+  const step=Number(arrow.dataset.galleryStep)||1;
+  src=images[(current+step+images.length)%images.length].src
+ }
+ if(src===main.src)return;
+ const restore=()=>{main.style.opacity='1'};
+ main.style.opacity='0.35';
+ main.addEventListener('load',restore,{once:true});
+ main.addEventListener('error',restore,{once:true});
+ main.src=src
 });
 </script>`;
 const page=(req,title,body,head='')=>`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} | ${esc(SHOP)}</title><link rel="stylesheet" href="${STYLE_URL}">${head}</head><body>
@@ -195,8 +212,8 @@ app.use(async(req,res,next)=>{try{let c=cookie(req,'cid');if(!/^[a-f0-9]{32}$/.t
  req.cartCount=Number(rows[0].n);next()}catch(e){next(e)}});
 
 /* ---------- PUBLIC PAGES ---------- */
-const card=(p,returnTo='/')=>`<article class="card"><a href="/product/${p.id}"><img src="${esc(p.image_url||'/img/none.svg')}" alt="${esc(p.name)}" loading="lazy"></a><h3><a href="/product/${p.id}">${esc(p.name)}</a></h3><p class="mut">${esc((p.description||'').slice(0,90))}${(p.description||'').length>90?'…':''}</p>${p.free_delivery_count==1?'<p class="mut">Instant free delivery</p>':p.free_delivery_count==2?'<p class="mut">Mix-and-match free delivery</p>':''}<div class="price">${M(p.price)}</div><div>${stockTxt(p.stock)}</div>
-<div class="row"><a class="btn ghost" href="/product/${p.id}">View Details</a><form method="post" action="/cart/add"><input type="hidden" name="id" value="${p.id}"><input type="hidden" name="qty" value="1"><input type="hidden" name="returnTo" value="${esc(returnTo)}"><button ${p.stock>0?'':'disabled'}>Add to Cart</button></form></div></article>`;
+const card=(p,returnTo='/')=>`<article class="card"><a href="/product/${p.id}?returnTo=${encodeURIComponent(returnTo)}"><img src="${esc(p.image_url||'/img/none.svg')}" alt="${esc(p.name)}" loading="lazy"></a><h3><a href="/product/${p.id}?returnTo=${encodeURIComponent(returnTo)}">${esc(p.name)}</a></h3><p class="mut">${esc((p.description||'').slice(0,90))}${(p.description||'').length>90?'…':''}</p>${deliveryTag(p)}<div class="price">${M(p.price)}</div><div>${stockTxt(p.stock)}</div>
+<div class="row"><a class="btn ghost" href="/product/${p.id}?returnTo=${encodeURIComponent(returnTo)}">View Details</a><form method="post" action="/cart/add"><input type="hidden" name="id" value="${p.id}"><input type="hidden" name="qty" value="1"><input type="hidden" name="returnTo" value="${esc(returnTo)}"><button ${p.stock>0?'':'disabled'}>Add to Cart</button></form></div></article>`;
 app.get('/',async(req,res,next)=>{try{const q=String(req.query.q||'').trim(),cat=String(req.query.cat||'').trim(),sort=String(req.query.sort||'new');
  const maxRaw=String(req.query.max||'').trim(),max=maxRaw!==''?Number(maxRaw):NaN;
  const{rows:catRows}=await db.query("SELECT DISTINCT category FROM products WHERE status='active' ORDER BY category");
@@ -208,12 +225,12 @@ app.get('/',async(req,res,next)=>{try{const q=String(req.query.q||'').trim(),cat
  const order={new:'id DESC',low:'price ASC',high:'price DESC'}[sort]||'id DESC';
  const{rows:l}=await db.query(`SELECT * FROM products WHERE ${where.join(' AND ')} ORDER BY ${order}`,args);
  const qs=k=>esc(k=='q'?q:k=='cat'?cat:k=='max'?(maxRaw!==''&&Number.isFinite(max)?max:''):sort);
- const bar=`<form class="bar" method="get" action="/"><input type="search" name="q" placeholder="Search products" aria-label="Search" value="${qs('q')}">
-<select name="cat" aria-label="Category" onchange="this.form.submit()"><option value="">All categories</option>${cats.map(c=>`<option value="${esc(c)}" ${cat==c?'selected':''}>${esc(c)}</option>`).join('')}</select>
-<input type="number" name="max" min="0" step="0.01" placeholder="Max price $" aria-label="Max price" value="${qs('max')}" style="width:130px">
-<select name="sort" aria-label="Sort" onchange="this.form.submit()"><option value="new" ${sort=='new'?'selected':''}>Newest</option><option value="low" ${sort=='low'?'selected':''}>Price: low to high</option><option value="high" ${sort=='high'?'selected':''}>Price: high to low</option></select>
-<button class="btn ghost">Apply</button></form>`;
- res.send(page(req,'Home',`<h1>Our products</h1>${bar}<div class="grid product-grid">${l.map(p=>card(p,cartReturnPath(req))).join('')||'<p>No products match. Clear a filter and try again.</p>'}</div>`,`<meta name="description" content="Shop online at ${esc(SHOP)}">`))
+ const bar=`<form class="bar" method="get" action="/"><input type="search" name="q" placeholder="ស្វែងរកផលិតផល..." aria-label="ស្វែងរកផលិតផល" value="${qs('q')}">
+<select name="cat" aria-label="ប្រភេទ" onchange="this.form.submit()"><option value="">ប្រភេទទាំងអស់</option>${cats.map(c=>`<option value="${esc(c)}" ${cat==c?'selected':''}>${esc(c)}</option>`).join('')}</select>
+<input type="number" name="max" min="0" step="0.01" placeholder="តម្លៃអតិបរមា $" aria-label="តម្លៃអតិបរមា" value="${qs('max')}" style="width:130px">
+<select name="sort" aria-label="តម្រៀប" onchange="this.form.submit()"><option value="new" ${sort=='new'?'selected':''}>ថ្មីៗបំផុត</option><option value="low" ${sort=='low'?'selected':''}>តម្លៃ៖ ទាប ទៅ ខ្ពស់</option><option value="high" ${sort=='high'?'selected':''}>តម្លៃ៖ ខ្ពស់ ទៅ ទាប</option></select>
+<button class="btn ghost">អនុវត្ត</button></form>`;
+ res.send(page(req,'ផលិតផលរបស់យើង',`<h1>ផលិតផលរបស់យើង</h1>${bar}<div class="grid product-grid">${l.map(p=>card(p,cartReturnPath(req))).join('')||'<p>No products match. Clear a filter and try again.</p>'}</div>`,`<meta name="description" content="Shop online at ${esc(SHOP)}">`))
 }catch(e){next(e)}});
 
 async function productImages(id,cover){const{rows}=await db.query('SELECT url FROM product_images WHERE product_id=$1 ORDER BY sort,id',[id]);
@@ -223,12 +240,13 @@ app.get('/product/:id',async(req,res,next)=>{try{
  const p=rows[0];if(!p)return notFound(req,res);
  const url=(process.env.BASE_URL||`${req.protocol}://${req.get('host')}`)+'/product/'+p.id,img=p.image_url?(/^https?:/.test(p.image_url)?p.image_url:(process.env.BASE_URL||`${req.protocol}://${req.get('host')}`)+p.image_url):'',u=encodeURIComponent(url);
  const imgs=await productImages(p.id,p.image_url);if(!imgs.length)imgs.push('/img/none.svg');
- res.send(page(req,p.name,`<p><a href="/">&larr; Back to products</a></p><div class="two"><div><div class="product-gallery" aria-label="Product photos"><img id="mainImg" src="${esc(imgs[0])}" alt="${esc(p.name)}" style="width:100%;border-radius:10px;aspect-ratio:1/1;object-fit:cover">
+ const returnTo=safeNextPath(req.query.returnTo);
+ res.send(page(req,p.name,`<p><a href="${esc(returnTo)}">&larr; Back to products</a></p><div class="two"><div><div class="product-gallery" aria-label="Product photos"><img id="mainImg" src="${esc(imgs[0])}" alt="${esc(p.name)}" style="width:100%;border-radius:10px;aspect-ratio:1/1;object-fit:cover">
 ${imgs.length>1?`<button type="button" class="gallery-arrow gallery-prev" data-gallery-step="-1" aria-label="Previous photo"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button type="button" class="gallery-arrow gallery-next" data-gallery-step="1" aria-label="Next photo"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`:''}
 </div>
-${imgs.length>1?`<div class="row" style="margin-top:8px">${imgs.map(u2=>`<img src="${esc(u2)}" alt="" class="thumb gthumb" style="width:56px;height:56px;cursor:pointer" onclick="document.getElementById('mainImg').src=this.src">`).join('')}</div>`:''}
+${imgs.length>1?`<div class="row" style="margin-top:8px">${imgs.map(u2=>`<img src="${esc(u2)}" alt="" class="thumb gthumb" style="width:56px;height:56px;cursor:pointer">`).join('')}</div>`:''}
 </div><div>
-<h1>${esc(p.name)}</h1><span class="tag">${esc(p.category||'General')}</span>${p.free_delivery_count==1?'<p class="mut">Instant free delivery</p>':p.free_delivery_count==2?'<p class="mut">Mix-and-match free delivery</p>':''}<div class="price" style="font-size:26px">${M(p.price)}</div><p>${stockTxt(p.stock)}</p><p style="white-space:pre-line">${esc(p.description)}</p>
+<h1>${esc(p.name)}</h1><span class="tag">${esc(p.category||'General')}</span>${deliveryTag(p)}<div class="price" style="font-size:26px">${M(p.price)}</div><p>${stockTxt(p.stock)}</p><p style="white-space:pre-line">${esc(p.description)}</p>
 <form method="post" action="/cart/add"><input type="hidden" name="id" value="${p.id}"><input type="hidden" name="returnTo" value="${esc(cartReturnPath(req))}"><label for="q">Quantity</label><div class="row"><input id="q" type="number" name="qty" value="1" min="1" max="${Math.max(1,p.stock)}" ${p.stock>0?'':'disabled'}><button class="acc" ${p.stock>0?'':'disabled'}>Add to Cart</button></div></form>
 <h2>Share this product</h2><div class="row"><a class="btn fb" target="_blank" rel="noopener" href="https://www.facebook.com/sharer/sharer.php?u=${u}">Share on Facebook</a><a class="btn tg" target="_blank" rel="noopener" href="https://t.me/share/url?url=${u}&text=${encodeURIComponent(p.name)}">Share on Telegram</a></div></div></div>`,
  `<meta name="description" content="${esc((p.description||'').slice(0,150))}"><meta property="og:type" content="product"><meta property="og:title" content="${esc(p.name)}"><meta property="og:description" content="${esc((p.description||'').slice(0,150))}"><meta property="og:url" content="${esc(url)}">${img?`<meta property="og:image" content="${esc(img)}">`:''}<link rel="canonical" href="${esc(url)}">`))
@@ -459,7 +477,7 @@ async function handleImageUpload(input,targetId,multiple){
 const pform=(req,p,action,title,errs=[])=>apage(req,title,`${productImageUploadScript}<h1>${title}</h1>${errs.length?`<div class="err" role="alert"><ul>${errs.map(e=>`<li>${esc(e)}</li>`).join('')}</ul></div>`:''}<form method="post" action="${action}" class="card" style="max-width:640px">
 <label for="n" style="margin-top:0">Name</label><input id="n" name="name" required maxlength="120" value="${esc(p.name)}"><label for="d">Description</label><textarea id="d" name="description" rows="5" maxlength="2000">${esc(p.description)}</textarea>
 <label for="c">Category</label><input id="c" name="category" maxlength="40" placeholder="e.g. Electronics" value="${esc(p.category||'')}">
-<label for="fd">Free delivery tier</label><select id="fd" name="free_delivery_count"><option value="0" ${Number(p.free_delivery_count)===0?'selected':''}>No free delivery</option><option value="1" ${Number(p.free_delivery_count)===1?'selected':''}>Instant free delivery</option><option value="2" ${Number(p.free_delivery_count)===2?'selected':''}>Mix-and-match (2 qualifying items)</option></select>
+<label for="fd">Free delivery tier</label><select id="fd" name="free_delivery_count" style="color:${deliveryTier(p).color}" onchange="this.style.color=this.options[this.selectedIndex].style.color">${deliveryTiers.map((tier,index)=>`<option value="${index}" style="color:${tier.color}" ${Number(p.free_delivery_count)===index?'selected':''}>${tier.label}</option>`).join('')}</select>
 <label for="pp">Purchase price ($)</label><input id="pp" type="number" name="purchase_price" step="0.01" min="0" value="${esc(p.purchase_price??0)}" style="width:100%">
 <label for="pr">Price ($)</label><input id="pr" type="number" name="price" step="0.01" min="0" required value="${esc(p.price)}" style="width:100%"><label for="s">Stock quantity</label><input id="s" type="number" name="stock" min="0" step="1" required value="${esc(p.stock)}" style="width:100%">
 <label for="i">Main image</label><input id="i" name="image_url" placeholder="https://... or /img/laptop.webp" value="${esc(p.image_url)}">
