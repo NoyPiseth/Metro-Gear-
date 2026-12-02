@@ -91,7 +91,7 @@ async function seedAdmin(){
  await db.query('INSERT INTO users(email,name,salt,hash,role) VALUES($1,$2,$3,$4,$5)',[email,'Admin',salt,pwHash(pass,salt),'admin']);
  console.log('Admin account ready:',email)}
 
-const STYLE_URL='/style.css?v=20261202-product-details-back-button';
+const STYLE_URL='/style.css?v=20261202-mobile-grid-category-sort';
 const floatingCart=req=>`<a class="floating-cart" href="/cart" aria-label="Shopping cart, ${req.cartCount} items"><span class="floating-cart-label">Cart</span><span class="floating-cart-button"><svg width="29" height="29" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h2l2.2 11.1a2 2 0 0 0 2 1.6h8.9a2 2 0 0 0 1.9-1.4L22 8H6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="20" r="1.5" fill="currentColor"/><circle cx="18" cy="20" r="1.5" fill="currentColor"/></svg><span class="cart-count" aria-hidden="true">${req.cartCount}</span></span></a>`;
 const cartScript=`<script>
 const showCartMessage=message=>{
@@ -246,7 +246,7 @@ app.get('/',async(req,res,next)=>{try{const q=String(req.query.q||'').trim(),cat
  if(q){args.push('%'+q+'%','%'+q+'%');where.push(`(name ILIKE $${args.length-1} OR description ILIKE $${args.length})`)}
  if(cat){args.push(cat);where.push(`category=$${args.length}`)}
  if(Number.isFinite(max)&&max>=0){args.push(max);where.push(`price<=$${args.length}`)}
- const order={new:'id DESC',low:'price ASC',high:'price DESC'}[sort]||'id DESC';
+ const order={new:"CASE WHEN REGEXP_REPLACE(LOWER(category), '[^a-z0-9]', '', 'g') IN ('powerbank','powerbanks') THEN 0 ELSE 1 END, LOWER(category) ASC, id DESC",low:'price ASC',high:'price DESC'}[sort]||"CASE WHEN REGEXP_REPLACE(LOWER(category), '[^a-z0-9]', '', 'g') IN ('powerbank','powerbanks') THEN 0 ELSE 1 END, LOWER(category) ASC, id DESC";
  const{rows:l}=await db.query(`SELECT * FROM products WHERE ${where.join(' AND ')} ORDER BY ${order}`,args);
  const qs=k=>esc(k=='q'?q:k=='cat'?cat:k=='max'?(maxRaw!==''&&Number.isFinite(max)?max:''):sort);
  const bar=`<form class="bar" method="get" action="/"><input type="search" name="q" placeholder="ស្វែងរកផលិតផល..." aria-label="ស្វែងរកផលិតផល" value="${qs('q')}">
@@ -457,8 +457,43 @@ app.get('/admin/dashboard',async(req,res,next)=>{try{
 
 app.get('/admin/products',async(req,res,next)=>{try{
  const{rows:l}=await db.query('SELECT * FROM products ORDER BY id');
- res.send(apage(req,'Products',`<div class="row" style="justify-content:space-between;margin:0 0 12px"><h1 style="margin:0">Products</h1><a class="btn acc" href="/admin/products/new">+ Add New Product</a></div><div class="tw"><table><tr><th>ID</th><th>Name</th><th>Category</th><th>Purchase</th><th>Price</th><th>Margin</th><th>Stock</th><th>Status</th><th>Actions</th></tr>${l.map(p=>{const margin=p.price>0?Math.round((1-p.purchase_price/p.price)*100):0;return`<tr><td>${p.id}</td><td><div class="row" style="margin:0;flex-wrap:nowrap"><img class="thumb" src="${esc(p.image_url||'/img/none.svg')}" alt=""><span>${esc(p.name)}</span></div></td><td><span class="tag">${esc(p.category||'General')}</span></td><td>${M(p.purchase_price)}</td><td>${M(p.price)}</td><td>${margin}%</td><td class="${p.stock<=5?'bad':''}">${p.stock}</td><td><span class="tag">${p.status=='active'?'Active':'Inactive'}</span></td>
+ res.send(apage(req,'Products',`${stockControlsScript}<div class="row" style="justify-content:space-between;margin:0 0 12px"><h1 style="margin:0">Products</h1><a class="btn acc" href="/admin/products/new">+ Add New Product</a></div><div class="tw"><table><tr><th>ID</th><th>Name</th><th>Category</th><th>Purchase</th><th>Price</th><th>Margin</th><th>Stock</th><th>Status</th><th>Actions</th></tr>${l.map(p=>{const margin=p.price>0?Math.round((1-p.purchase_price/p.price)*100):0;return`<tr><td>${p.id}</td><td><div class="row" style="margin:0;flex-wrap:nowrap"><img class="thumb" src="${esc(p.image_url||'/img/none.svg')}" alt=""><span>${esc(p.name)}</span></div></td><td><span class="tag">${esc(p.category||'General')}</span></td><td>${M(p.purchase_price)}</td><td>${M(p.price)}</td><td>${margin}%</td><td class="${p.stock<=5?'bad':''}"><div class="stock-control" data-stock-control data-product-id="${p.id}"><button type="button" class="stock-step" data-stock-step="-1" aria-label="Decrease stock for ${esc(p.name)}" ${p.stock<=0?'disabled':''}>-</button><span data-stock-count>${p.stock}</span><button type="button" class="stock-step" data-stock-step="1" aria-label="Increase stock for ${esc(p.name)}">+</button></div><span class="stock-control-message" data-stock-message role="status" aria-live="polite"></span></td><td><span class="tag">${p.status=='active'?'Active':'Inactive'}</span></td>
 <td><div class="row" style="margin:0"><a class="btn ghost" href="/admin/products/${p.id}/edit">Edit</a><form method="post" action="/admin/products/${p.id}/delete" style="margin:0" onsubmit="return confirm('Delete ${esc(p.name).replace(/'/g,'')}?')"><button class="del">Delete</button></form></div></td></tr>`}).join('')||'<tr><td colspan="9">No products yet.</td></tr>'}</table></div>`))
+}catch(e){next(e)}});
+const stockControlsScript=`<script>
+document.addEventListener('click',async event=>{
+ const button=event.target instanceof Element?event.target.closest('.stock-step'):null;
+ const control=button?.closest('[data-stock-control]');
+ if(!button||button.disabled||!control)return;
+ const count=control.querySelector('[data-stock-count]'),message=control.parentElement.querySelector('[data-stock-message]');
+ const buttons=Array.from(control.querySelectorAll('.stock-step'));
+ const updateDisabled=()=>buttons.forEach(item=>{item.disabled=item.dataset.stockStep==='-1'&&Number(count.textContent)===0});
+ buttons.forEach(item=>{item.disabled=true});
+ message.textContent='';
+ try{
+  const response=await fetch('/admin/products/'+encodeURIComponent(control.dataset.productId)+'/stock',{
+   method:'PATCH',
+   headers:{Accept:'application/json','Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},
+   body:new URLSearchParams({delta:button.dataset.stockStep}),
+   credentials:'same-origin'
+  });
+  let result;
+  try{result=await response.json()}
+  catch(error){throw new Error('The server returned an invalid stock response.')}
+  if(!response.ok)throw new Error(result.error||'Could not update stock.');
+  count.textContent=String(result.stock);
+  control.closest('td').classList.toggle('bad',Number(result.stock)<=5)
+ }catch(error){
+  message.textContent=error instanceof Error?error.message:'Could not update stock.';
+ }finally{updateDisabled()}
+});
+</script>`;
+app.patch('/admin/products/:id/stock',async(req,res,next)=>{try{
+ const rawId=String(req.params.id),id=Number(rawId),delta=String(req.body.delta||'');
+ if(!/^[1-9]\d*$/.test(rawId)||!Number.isSafeInteger(id)||!['-1','1'].includes(delta))return res.status(400).json({error:'Invalid product ID or stock adjustment.'});
+ const{rows}=await db.query('UPDATE products SET stock=GREATEST(stock+$1,0) WHERE id=$2 RETURNING stock',[Number(delta),id]);
+ if(!rows.length)return res.status(404).json({error:'Product not found.'});
+ res.json({stock:Number(rows[0].stock)})
 }catch(e){next(e)}});
 const productImageUploadScript=`<script>
 let imageUploadsPending=0;
