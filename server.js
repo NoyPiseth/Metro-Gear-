@@ -207,25 +207,30 @@ document.addEventListener('click',event=>{
  if(event.defaultPrevented||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
  const link=event.target instanceof Element?event.target.closest('a[href^="/product/"]'):null;
  if(!link||!new URL(link.href,location.href).searchParams.has('returnTo'))return;
- sessionStorage.setItem('product-list-return-url',location.href);
+ history.scrollRestoration='manual';
+ sessionStorage.setItem('product-list-return-url',location.pathname+location.search);
  sessionStorage.setItem('product-list-return-scroll',String(window.scrollY))
 });
 document.addEventListener('click',event=>{
  const link=event.target instanceof Element?event.target.closest('.back-products'):null;
  if(!link||!document.referrer)return;
  const target=new URL(link.href,location.href),referrer=new URL(document.referrer);
- if(referrer.origin!==location.origin||!/^\\/product\\/\\d+$/.test(referrer.pathname)||sessionStorage.getItem('product-list-return-url')!==target.href)return;
+ const targetPath=target.pathname+target.search;
+ if(target.origin!==location.origin||referrer.origin!==location.origin||!/^\\/product\\/\\d+$/.test(referrer.pathname)||sessionStorage.getItem('product-list-return-url')!==targetPath)return;
  event.preventDefault();
- sessionStorage.setItem('product-list-restore-url',target.href);
- history.back()
+ sessionStorage.setItem('product-list-restore-url',targetPath);
+ window.history.back()
 });
 window.addEventListener('pageshow',()=>{
- if(sessionStorage.getItem('product-list-restore-url')!==location.href)return;
+ if(sessionStorage.getItem('product-list-restore-url')!==location.pathname+location.search)return;
  const scrollY=Number(sessionStorage.getItem('product-list-return-scroll'));
  sessionStorage.removeItem('product-list-return-url');
  sessionStorage.removeItem('product-list-return-scroll');
  sessionStorage.removeItem('product-list-restore-url');
- if(Number.isFinite(scrollY))requestAnimationFrame(()=>window.scrollTo(0,scrollY))
+ if(Number.isFinite(scrollY))requestAnimationFrame(()=>{
+  window.scrollTo(0,scrollY);
+  history.scrollRestoration='auto'
+ })
 });
 </script>`;
 const page=(req,title,body,head='')=>`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)} | ${esc(SHOP)}</title><link rel="stylesheet" href="${STYLE_URL}">${head}</head><body>
