@@ -43,7 +43,7 @@ const deliveryTiers=[
 ];
 const deliveryTier=p=>deliveryTiers[Number(p.free_delivery_count)]||deliveryTiers[0];
 const deliveryTag=p=>`<span class="delivery-tier delivery-tier-${deliveryTiers.indexOf(deliveryTier(p))}">${deliveryTier(p).label}</span>`;
-async function cartItems(cid){const{rows}=await db.query("SELECT p.*,c.qty FROM carts c JOIN products p ON p.id=c.product_id WHERE c.cid=$1 AND p.status='active' ORDER BY p.id",[cid]);return rows}
+async function cartItems(cid){const{rows}=await db.query("SELECT p.id,p.name,p.price,p.stock,p.image_url,p.free_delivery_count,c.qty FROM carts c JOIN products p ON p.id=c.product_id WHERE c.cid=$1 AND p.status='active' ORDER BY p.id",[cid]);return rows}
 const sum=it=>r2(it.reduce((a,i)=>a+i.price*i.qty,0));
 const DELIVERY_FEE=1.5;
 function calculateDeliveryFee(items){
@@ -236,9 +236,9 @@ app.use(async(req,res,next)=>{try{let c=cookie(req,'cid');if(!/^[a-f0-9]{32}$/.t
  req.cartCount=Number(rows[0].n);next()}catch(e){next(e)}});
 
 /* ---------- PUBLIC PAGES ---------- */
-const card=(p,returnTo='/')=>`<article class="card"><a href="/product/${p.id}?returnTo=${encodeURIComponent(returnTo)}"><img src="${esc(p.image_url||'/img/none.svg')}" alt="${esc(p.name)}" loading="lazy"></a><h3><a href="/product/${p.id}?returnTo=${encodeURIComponent(returnTo)}">${esc(p.name)}</a></h3><p class="mut">${esc((p.description||'').slice(0,90))}${(p.description||'').length>90?'…':''}</p><div class="price">${M(p.price)}</div><div>${stockTxt(p.stock)}</div>
+const card=(p,returnTo='/')=>`<article class="card"><a href="/product/${p.id}?returnTo=${encodeURIComponent(returnTo)}"><img src="${esc(p.image_url||'/img/none.svg')}" alt="${esc(p.name)}" loading="lazy"></a><h3><a href="/product/${p.id}?returnTo=${encodeURIComponent(returnTo)}">${esc(p.name)}</a></h3><div class="price">${M(p.price)}</div><div>${stockTxt(p.stock)}</div>
 <div class="row"><a class="btn ghost" href="/product/${p.id}?returnTo=${encodeURIComponent(returnTo)}">View Details</a><form method="post" action="/cart/add"><input type="hidden" name="id" value="${p.id}"><input type="hidden" name="qty" value="1"><input type="hidden" name="returnTo" value="${esc(returnTo)}"><button ${p.stock>0?'':'disabled'}>Add to Cart</button></form></div></article>`;
-app.get('/',async(req,res,next)=>{try{const q=String(req.query.q||'').trim(),cat=String(req.query.cat||'').trim(),sort=String(req.query.sort||'new');
+app.get('/',async(req,res,next)=>{try{const q=String(req.query.q||'').trim(),cat=String(req.query.cat||'').trim(),sortParam=String(req.query.sort||'').trim(),sort=['new','name','low','high'].includes(sortParam)?sortParam:(cat?'name':'new');
  const maxRaw=String(req.query.max||'').trim(),max=maxRaw!==''?Number(maxRaw):NaN;
  const{rows:catRows}=await db.query("SELECT DISTINCT category FROM products WHERE status='active' ORDER BY category");
  const cats=catRows.map(r=>r.category);
@@ -246,13 +246,13 @@ app.get('/',async(req,res,next)=>{try{const q=String(req.query.q||'').trim(),cat
  if(q){args.push('%'+q+'%','%'+q+'%');where.push(`(name ILIKE $${args.length-1} OR description ILIKE $${args.length})`)}
  if(cat){args.push(cat);where.push(`category=$${args.length}`)}
  if(Number.isFinite(max)&&max>=0){args.push(max);where.push(`price<=$${args.length}`)}
- const order={new:"CASE WHEN REGEXP_REPLACE(LOWER(category), '[^a-z0-9]', '', 'g') IN ('powerbank','powerbanks') THEN 0 ELSE 1 END, LOWER(category) ASC, id DESC",low:'price ASC',high:'price DESC'}[sort]||"CASE WHEN REGEXP_REPLACE(LOWER(category), '[^a-z0-9]', '', 'g') IN ('powerbank','powerbanks') THEN 0 ELSE 1 END, LOWER(category) ASC, id DESC";
- const{rows:l}=await db.query(`SELECT * FROM products WHERE ${where.join(' AND ')} ORDER BY ${order}`,args);
- const qs=k=>esc(k=='q'?q:k=='cat'?cat:k=='max'?(maxRaw!==''&&Number.isFinite(max)?max:''):sort);
+ const order={new:"CASE WHEN REGEXP_REPLACE(LOWER(category), '[^a-z0-9]', '', 'g') IN ('powerbank','powerbanks') THEN 0 ELSE 1 END, LOWER(category) ASC, id DESC",name:'LOWER(name) ASC, name ASC, id ASC',low:'price ASC',high:'price DESC'}[sort];
+ const{rows:l}=await db.query(`SELECT id,name,price,stock,category,image_url,free_delivery_count AS free_delivery_tier FROM products WHERE ${where.join(' AND ')} ORDER BY ${order}`,args);
+ const qs=k=>esc(k=='q'?q:k=='cat'?cat:k=='max'?(maxRaw!==''&&Number.isFinite(max)?max:''):sortParam);
  const bar=`<form class="bar" method="get" action="/"><input type="search" name="q" placeholder="ស្វែងរកផលិតផល..." aria-label="ស្វែងរកផលិតផល" value="${qs('q')}">
 <select name="cat" aria-label="ប្រភេទ" onchange="this.form.submit()"><option value="">ប្រភេទទាំងអស់</option>${cats.map(c=>`<option value="${esc(c)}" ${cat==c?'selected':''}>${esc(c)}</option>`).join('')}</select>
 <input type="number" name="max" min="0" step="0.01" placeholder="តម្លៃអតិបរមា $" aria-label="តម្លៃអតិបរមា" value="${qs('max')}" style="width:130px">
-<select name="sort" aria-label="តម្រៀប" onchange="this.form.submit()"><option value="new" ${sort=='new'?'selected':''}>ថ្មីៗបំផុត</option><option value="low" ${sort=='low'?'selected':''}>តម្លៃ៖ ទាប ទៅ ខ្ពស់</option><option value="high" ${sort=='high'?'selected':''}>តម្លៃ៖ ខ្ពស់ ទៅ ទាប</option></select>
+<select name="sort" aria-label="តម្រៀប" onchange="this.form.submit()"><option value="" ${!sortParam?'selected':''}>${cat?'Name (A–Z)':'Newest'}</option><option value="new" ${sortParam=='new'?'selected':''}>Newest</option><option value="name" ${sortParam=='name'?'selected':''}>Name (A–Z)</option><option value="low" ${sortParam=='low'?'selected':''}>តម្លៃ៖ ទាប ទៅ ខ្ពស់</option><option value="high" ${sortParam=='high'?'selected':''}>តម្លៃ៖ ខ្ពស់ ទៅ ទាប</option></select>
 <button class="btn ghost">Apply</button></form>`;
  res.send(page(req,'Our products',`<h1>Our products</h1>${bar}<div class="grid product-grid">${l.map(p=>card(p,cartReturnPath(req))).join('')||'<p>No products match. Clear a filter and try again.</p>'}</div>`,`<meta name="description" content="Shop online at ${esc(SHOP)}">`))
 }catch(e){next(e)}});
@@ -279,7 +279,7 @@ app.post('/cart/add',async(req,res,next)=>{try{
  const returnTo=safeNextPath(req.body.returnTo);
  const wantsJson=req.get('accept')?.includes('application/json');
  const respond=(status,message,cartCount=req.cartCount)=>wantsJson?res.status(status).json({message,cartCount}):res.redirect(messageUrl(returnTo,message));
- const{rows}=await db.query("SELECT * FROM products WHERE id=$1 AND status='active'",[int(req.body.id)]);
+ const{rows}=await db.query("SELECT id,stock,status FROM products WHERE id=$1 AND status='active'",[int(req.body.id)]);
  const p=rows[0];
  if(!p||p.stock<1)return respond(400,'That product is not available');
  const{rows:cRows}=await db.query('SELECT qty FROM carts WHERE cid=$1 AND product_id=$2',[req.ck,p.id]);
@@ -348,7 +348,7 @@ app.post('/checkout',async(req,res,next)=>{try{
  const client=await db.connect();
  try{
   await client.query('BEGIN');
-  const{rows:cur}=await client.query("SELECT p.*,c.qty FROM carts c JOIN products p ON p.id=c.product_id WHERE c.cid=$1 AND c.qty>0 AND p.stock>0 AND p.status='active' ORDER BY p.id",[req.ck]);
+  const{rows:cur}=await client.query("SELECT p.id,p.name,p.price,p.stock,p.purchase_price,p.image_url,p.free_delivery_count,c.qty FROM carts c JOIN products p ON p.id=c.product_id WHERE c.cid=$1 AND c.qty>0 AND p.stock>0 AND p.status='active' ORDER BY p.id",[req.ck]);
   if(!cur.length)throw checkoutFailure('Your cart is empty');
   const t=crypto.randomBytes(16).toString('hex'),deliveryFee=calculateDeliveryFee(cur),total=r2(sum(cur)+deliveryFee),email=req.user?.email||'';
   const{rows:oRows}=await client.query('INSERT INTO orders(token,customer_name,email,phone,address,total,delivery_fee,payment,payment_status,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id',[t,v.name,email,v.phone,v.address,total,deliveryFee,'Telegram','Pending',new Date().toISOString()]);
@@ -442,7 +442,7 @@ app.get('/admin/dashboard',async(req,res,next)=>{try{
  const cost=productTotals.cost;
  const profit=r2(sales-cost);
  const customers=new Set(orders.map(o=>o.email).filter(Boolean)).size;
- const{rows:low}=await db.query("SELECT * FROM products WHERE status='active' AND stock<=5 ORDER BY stock");
+ const{rows:low}=await db.query("SELECT id,name,stock FROM products WHERE status='active' AND stock<=5 ORDER BY stock");
  const pending=orders.filter(o=>o.payment_status==='Pending').slice(0,8);
  const{rows:invRows}=await db.query("SELECT COUNT(*)::int total_products,COALESCE(SUM(stock),0)::int total_units,COALESCE(SUM(price*stock),0) stock_value,COALESCE(SUM(purchase_price*stock),0) import_cost FROM products");
  const inv=invRows[0];
@@ -456,7 +456,7 @@ app.get('/admin/dashboard',async(req,res,next)=>{try{
 }catch(e){next(e)}});
 
 app.get('/admin/products',async(req,res,next)=>{try{
- const{rows:l}=await db.query('SELECT * FROM products ORDER BY id');
+ const{rows:l}=await db.query('SELECT id,name,category,purchase_price,price,stock,status,image_url FROM products ORDER BY id');
  res.send(apage(req,'Products',`${stockControlsScript}<div class="row" style="justify-content:space-between;margin:0 0 12px"><h1 style="margin:0">Products</h1><a class="btn acc" href="/admin/products/new">+ Add New Product</a></div><div class="tw"><table><tr><th>ID</th><th>Name</th><th>Category</th><th>Purchase</th><th>Price</th><th>Margin</th><th>Stock</th><th>Status</th><th>Actions</th></tr>${l.map(p=>{const margin=p.price>0?Math.round((1-p.purchase_price/p.price)*100):0;return`<tr><td>${p.id}</td><td><div class="row" style="margin:0;flex-wrap:nowrap"><img class="thumb" src="${esc(p.image_url||'/img/none.svg')}" alt=""><span>${esc(p.name)}</span></div></td><td><span class="tag">${esc(p.category||'General')}</span></td><td>${M(p.purchase_price)}</td><td>${M(p.price)}</td><td>${margin}%</td><td class="${p.stock<=5?'bad':''}"><div class="stock-control" data-stock-control data-product-id="${p.id}"><button type="button" class="stock-step" data-stock-step="-1" aria-label="Decrease stock for ${esc(p.name)}" ${p.stock<=0?'disabled':''}>-</button><span data-stock-count>${p.stock}</span><button type="button" class="stock-step" data-stock-step="1" aria-label="Increase stock for ${esc(p.name)}">+</button></div><span class="stock-control-message" data-stock-message role="status" aria-live="polite"></span></td><td><span class="tag">${p.status=='active'?'Active':'Inactive'}</span></td>
 <td><div class="row" style="margin:0"><a class="btn ghost" href="/admin/products/${p.id}/edit">Edit</a><form method="post" action="/admin/products/${p.id}/delete" style="margin:0" onsubmit="return confirm('Delete ${esc(p.name).replace(/'/g,'')}?')"><button class="del">Delete</button></form></div></td></tr>`}).join('')||'<tr><td colspan="9">No products yet.</td></tr>'}</table></div>`))
 }catch(e){next(e)}});
@@ -526,7 +526,10 @@ async function handleImageUpload(input,targetId,multiple){
  try{
   for(const file of Array.from(input.files||[])){
    const dataUrl=await imageBlobToDataUrl(await compressImageUnderMax(file));
-   target.value=multiple?(target.value?target.value+'\\n':'')+dataUrl:dataUrl
+   const response=await fetch('/admin/products/upload-image',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({data_url:dataUrl})});
+   const result=await response.json();
+   if(!response.ok)throw new Error(result.error||'Unable to upload this image.');
+   target.value=multiple?(target.value?target.value+'\\n':'')+result.image_url:result.image_url
   }
  }catch(error){window.alert(error.message||'Unable to process this image.')}
  finally{imageUploadsPending--;input.value=''}
@@ -540,14 +543,31 @@ const pform=(req,p,action,title,errs=[])=>apage(req,title,`${productImageUploadS
 <label for="pr">Price ($)</label><input id="pr" type="number" name="price" step="0.01" min="0" required value="${esc(p.price)}" style="width:100%"><label for="s">Stock quantity</label><input id="s" type="number" name="stock" min="0" step="1" required value="${esc(p.stock)}" style="width:100%">
 <label for="i">Main image</label><input id="i" name="image_url" placeholder="https://... or /img/laptop.webp" value="${esc(p.image_url)}">
 <input type="file" accept="image/*" aria-label="Upload main image" onchange="handleImageUpload(this,'i',false)">
-<p class="mut" style="margin:4px 0 0">Choose a photo to upload it (stored in the database, so it survives redeploys), or type an image URL above. Max 1MB per photo.</p>
+<p class="mut" style="margin:4px 0 0">Uploaded photos are saved in the server's uploads directory; image URLs are stored with the product. Max 1MB per photo.</p>
 <label for="ei">Additional images (one per line, optional)</label><textarea id="ei" name="extra_images" rows="4" placeholder="https://...&#10;/img/laptop-2.webp">${esc((p.extra_images||[]).join('\n'))}</textarea>
 <input type="file" accept="image/*" multiple aria-label="Upload additional images" onchange="handleImageUpload(this,'ei',true)">
 <label for="st">Status</label><select id="st" name="status"><option value="active" ${p.status!='inactive'?'selected':''}>Active (visible in shop)</option><option value="inactive" ${p.status=='inactive'?'selected':''}>Inactive (hidden)</option></select>
 <div class="row"><button class="acc">Save</button><a class="btn ghost" href="/admin/products">Cancel</a></div></form>`);
 const MAX_IMAGE_BYTES=1024*1024;
-const isImageRef=u=>/^https?:\/\//i.test(u)||/^\//.test(u)||/^data:image\/(png|jpe?g|gif|webp|svg\+xml);base64,/i.test(u);
+const IMAGE_DATA_RE=/^data:image\/(jpeg|png|gif|webp);base64,([A-Za-z0-9+/]+={0,2})$/i;
+const UPLOAD_DIR=path.join(__dirname,'public','uploads');
+const isImageRef=u=>/^https?:\/\//i.test(u)||/^\//.test(u)||IMAGE_DATA_RE.test(u);
 const imageTooBig=u=>{if(!/^data:/i.test(u))return false;const comma=u.indexOf(',');return comma<0||Buffer.from(u.slice(comma+1),'base64').length>MAX_IMAGE_BYTES};
+async function saveUploadedImage(dataUrl){
+ const match=IMAGE_DATA_RE.exec(String(dataUrl||''));
+ if(!match)throw Object.assign(new Error('Upload must be a supported image.'),{status:400});
+ const data=Buffer.from(match[2],'base64'),extension=match[1].toLowerCase()==='jpeg'?'jpg':match[1].toLowerCase();
+ if(!data.length||data.length>MAX_IMAGE_BYTES||data.toString('base64')!==match[2])throw Object.assign(new Error('Image must be no larger than 1MB.'),{status:400});
+ const filename=crypto.randomBytes(16).toString('hex')+'.'+extension;
+ await fs.promises.mkdir(UPLOAD_DIR,{recursive:true});
+ await fs.promises.writeFile(path.join(UPLOAD_DIR,filename),data,{flag:'wx'});
+ return'/uploads/'+filename
+}
+const persistImageRef=imageUrl=>IMAGE_DATA_RE.test(imageUrl)?saveUploadedImage(imageUrl):Promise.resolve(imageUrl);
+app.post('/admin/products/upload-image',async(req,res,next)=>{try{
+ const imageUrl=await saveUploadedImage(req.body.data_url);
+ res.json({image_url:imageUrl})
+}catch(e){if(e.status===400)return res.status(400).json({error:e.message});next(e)}});
 function readProd(b){const p={name:String(b.name||'').trim(),description:String(b.description||'').trim(),category:String(b.category||'').trim()||'General',free_delivery_count:Number(b.free_delivery_count),price:Number(b.price),purchase_price:Number(b.purchase_price||0),stock:Number(b.stock),image_url:String(b.image_url||'').trim(),status:b.status=='inactive'?'inactive':'active',
   extra_images:String(b.extra_images||'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean).slice(0,8)},e=[];
  if(!p.name||p.name.length>120)e.push('Name is required (max 120 characters)');if(p.description.length>2000)e.push('Description is too long');if(p.category.length>40)e.push('Category is too long');
@@ -561,6 +581,7 @@ async function saveExtraImages(id,urls){await db.query('DELETE FROM product_imag
 app.get('/admin/products/new',(req,res)=>res.send(pform(req,{status:'active',stock:0,category:'General',free_delivery_count:0,purchase_price:0},'/admin/products','Add New Product')));
 app.post('/admin/products',async(req,res,next)=>{try{
  const{p,e}=readProd(req.body);if(e.length)return res.status(400).send(pform(req,p,'/admin/products','Add New Product',e));
+ p.image_url=await persistImageRef(p.image_url);p.extra_images=await Promise.all(p.extra_images.map(persistImageRef));
  const{rows}=await db.query('INSERT INTO products(name,description,price,stock,image_url,status,category,purchase_price,free_delivery_count) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id',[p.name,p.description,p.price,p.stock,p.image_url,p.status,p.category,p.purchase_price,p.free_delivery_count]);
  await saveExtraImages(rows[0].id,p.extra_images);res.redirect('/admin/products?msg=Product+added')
 }catch(e){next(e)}});
@@ -584,6 +605,7 @@ app.post('/admin/products/:id',async(req,res,next)=>{try{
  if(!existing.length)return notFound(req,res);
  const{p,e}=readProd(req.body);p.id=id;
  if(e.length)return res.status(400).send(pform(req,p,'/admin/products/'+id,'Edit Product #'+id,e));
+ p.image_url=await persistImageRef(p.image_url);p.extra_images=await Promise.all(p.extra_images.map(persistImageRef));
  await db.query('UPDATE products SET name=$1,description=$2,price=$3,stock=$4,image_url=$5,status=$6,category=$7,purchase_price=$8,free_delivery_count=$9 WHERE id=$10',[p.name,p.description,p.price,p.stock,p.image_url,p.status,p.category,p.purchase_price,p.free_delivery_count,id]);
  await saveExtraImages(id,p.extra_images);res.redirect('/admin/products?msg=Product+saved')
 }catch(e){next(e)}});
