@@ -238,7 +238,7 @@ app.use(async(req,res,next)=>{try{let c=cookie(req,'cid');if(!/^[a-f0-9]{32}$/.t
 /* ---------- PUBLIC PAGES ---------- */
 const card=(p,returnTo='/')=>`<article class="card"><a href="/product/${p.id}?returnTo=${encodeURIComponent(returnTo)}"><img src="${esc(p.image_url||'/img/none.svg')}" alt="${esc(p.name)}" loading="lazy"></a><h3><a href="/product/${p.id}?returnTo=${encodeURIComponent(returnTo)}">${esc(p.name)}</a></h3><div class="price">${M(p.price)}</div><div>${stockTxt(p.stock)}</div>
 <div class="row"><a class="btn ghost" href="/product/${p.id}?returnTo=${encodeURIComponent(returnTo)}">View Details</a><form method="post" action="/cart/add"><input type="hidden" name="id" value="${p.id}"><input type="hidden" name="qty" value="1"><input type="hidden" name="returnTo" value="${esc(returnTo)}"><button ${p.stock>0?'':'disabled'}>Add to Cart</button></form></div></article>`;
-app.get('/',async(req,res,next)=>{try{const q=String(req.query.q||'').trim(),cat=String(req.query.cat||'').trim(),sortParam=String(req.query.sort||'').trim(),sort=['new','name','low','high'].includes(sortParam)?sortParam:(cat?'name':'new');
+app.get('/',async(req,res,next)=>{try{const q=String(req.query.q||'').trim(),cat=String(req.query.cat||'').trim(),sortParam=String(req.query.sort||'').trim(),sort=['new','name','low','high'].includes(sortParam)?sortParam:'name';
  const maxRaw=String(req.query.max||'').trim(),max=maxRaw!==''?Number(maxRaw):NaN;
  const{rows:catRows}=await db.query("SELECT DISTINCT category FROM products WHERE status='active' ORDER BY category");
  const cats=catRows.map(r=>r.category);
@@ -248,11 +248,12 @@ app.get('/',async(req,res,next)=>{try{const q=String(req.query.q||'').trim(),cat
  if(Number.isFinite(max)&&max>=0){args.push(max);where.push(`price<=$${args.length}`)}
  const order={new:"CASE WHEN REGEXP_REPLACE(LOWER(category), '[^a-z0-9]', '', 'g') IN ('powerbank','powerbanks') THEN 0 ELSE 1 END, LOWER(category) ASC, id DESC",name:'LOWER(name) ASC, name ASC, id ASC',low:'price ASC',high:'price DESC'}[sort];
  const{rows:l}=await db.query(`SELECT id,name,price,stock,category,image_url,free_delivery_count AS free_delivery_tier FROM products WHERE ${where.join(' AND ')} ORDER BY ${order}`,args);
+ if(sort==='name')l.sort((a,b)=>a.name.localeCompare(b.name,'km',{numeric:true}));
  const qs=k=>esc(k=='q'?q:k=='cat'?cat:k=='max'?(maxRaw!==''&&Number.isFinite(max)?max:''):sortParam);
  const bar=`<form class="bar" method="get" action="/"><input type="search" name="q" placeholder="ស្វែងរកផលិតផល..." aria-label="ស្វែងរកផលិតផល" value="${qs('q')}">
 <select name="cat" aria-label="ប្រភេទ" onchange="this.form.submit()"><option value="">ប្រភេទទាំងអស់</option>${cats.map(c=>`<option value="${esc(c)}" ${cat==c?'selected':''}>${esc(c)}</option>`).join('')}</select>
 <input type="number" name="max" min="0" step="0.01" placeholder="តម្លៃអតិបរមា $" aria-label="តម្លៃអតិបរមា" value="${qs('max')}" style="width:130px">
-<select name="sort" aria-label="តម្រៀប" onchange="this.form.submit()"><option value="" ${!sortParam?'selected':''}>${cat?'Name (A–Z)':'Newest'}</option><option value="new" ${sortParam=='new'?'selected':''}>Newest</option><option value="name" ${sortParam=='name'?'selected':''}>Name (A–Z)</option><option value="low" ${sortParam=='low'?'selected':''}>តម្លៃ៖ ទាប ទៅ ខ្ពស់</option><option value="high" ${sortParam=='high'?'selected':''}>តម្លៃ៖ ខ្ពស់ ទៅ ទាប</option></select>
+<select name="sort" aria-label="តម្រៀប" onchange="this.form.submit()"><option value="name" ${sort=='name'?'selected':''}>Name (A–Z)</option><option value="new" ${sort=='new'?'selected':''}>Newest</option><option value="low" ${sort=='low'?'selected':''}>តម្លៃ៖ ទាប ទៅ ខ្ពស់</option><option value="high" ${sort=='high'?'selected':''}>តម្លៃ៖ ខ្ពស់ ទៅ ទាប</option></select>
 <button class="btn ghost">Apply</button></form>`;
  res.send(page(req,'Our products',`<h1>Our products</h1>${bar}<div class="grid product-grid">${l.map(p=>card(p,cartReturnPath(req))).join('')||'<p>No products match. Clear a filter and try again.</p>'}</div>`,`<meta name="description" content="Shop online at ${esc(SHOP)}">`))
 }catch(e){next(e)}});
@@ -456,7 +457,7 @@ app.get('/admin/dashboard',async(req,res,next)=>{try{
 }catch(e){next(e)}});
 
 app.get('/admin/products',async(req,res,next)=>{try{
- const{rows:l}=await db.query('SELECT id,name,category,purchase_price,price,stock,status,image_url FROM products ORDER BY id');
+ const{rows:l}=await db.query('SELECT id,name,category,purchase_price,price,stock,status,image_url FROM products ORDER BY name ASC');
  res.send(apage(req,'Products',`${stockControlsScript}<div class="row" style="justify-content:space-between;margin:0 0 12px"><h1 style="margin:0">Products</h1><a class="btn acc" href="/admin/products/new">+ Add New Product</a></div><div class="tw"><table><tr><th>ID</th><th>Name</th><th>Category</th><th>Purchase</th><th>Price</th><th>Margin</th><th>Stock</th><th>Status</th><th>Actions</th></tr>${l.map(p=>{const margin=p.price>0?Math.round((1-p.purchase_price/p.price)*100):0;return`<tr><td>${p.id}</td><td><div class="row" style="margin:0;flex-wrap:nowrap"><img class="thumb" src="${esc(p.image_url||'/img/none.svg')}" alt=""><span>${esc(p.name)}</span></div></td><td><span class="tag">${esc(p.category||'General')}</span></td><td>${M(p.purchase_price)}</td><td>${M(p.price)}</td><td>${margin}%</td><td class="${p.stock<=5?'bad':''}"><div class="stock-control" data-stock-control data-product-id="${p.id}"><button type="button" class="stock-step" data-stock-step="-1" aria-label="Decrease stock for ${esc(p.name)}" ${p.stock<=0?'disabled':''}>-</button><span data-stock-count>${p.stock}</span><button type="button" class="stock-step" data-stock-step="1" aria-label="Increase stock for ${esc(p.name)}">+</button></div><span class="stock-control-message" data-stock-message role="status" aria-live="polite"></span></td><td><span class="tag">${p.status=='active'?'Active':'Inactive'}</span></td>
 <td><div class="row" style="margin:0"><a class="btn ghost" href="/admin/products/${p.id}/edit">Edit</a><form method="post" action="/admin/products/${p.id}/delete" style="margin:0" onsubmit="return confirm('Delete ${esc(p.name).replace(/'/g,'')}?')"><button class="del">Delete</button></form></div></td></tr>`}).join('')||'<tr><td colspan="9">No products yet.</td></tr>'}</table></div>`))
 }catch(e){next(e)}});
