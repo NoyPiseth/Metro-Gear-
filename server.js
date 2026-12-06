@@ -24,6 +24,19 @@ CREATE TABLE IF NOT EXISTS expenses(id SERIAL PRIMARY KEY,title TEXT NOT NULL,am
   for(const p of seed)await db.query('INSERT INTO products(name,description,price,stock,image_url,category,purchase_price) VALUES($1,$2,$3,$4,$5,$6,$7)',[p[0],p[1],p[2],p[3],'/img/'+p[4]+'.webp',p[5],p[6]]);
  }
   await migrateLegacyImageRefs();
+  await db.query(`
+UPDATE products SET image_url=NULL WHERE image_url IS NOT NULL AND (image_url NOT LIKE '/%' OR image_url LIKE '//%');
+UPDATE products SET image_url=NULL WHERE image_url='';
+DELETE FROM product_images WHERE url NOT LIKE '/%' OR url LIKE '//%';
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='products_image_url_path_check') THEN
+   ALTER TABLE products ADD CONSTRAINT products_image_url_path_check CHECK (image_url IS NULL OR (image_url LIKE '/%' AND image_url NOT LIKE '//%'));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='product_images_url_path_check') THEN
+   ALTER TABLE product_images ADD CONSTRAINT product_images_url_path_check CHECK (url LIKE '/%' AND url NOT LIKE '//%');
+  END IF;
+END $$;`);
 }
 /* ---------- helpers ---------- */
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),M=n=>'$'+Number(n).toFixed(2),r2=n=>Math.round(n*100)/100;
@@ -257,6 +270,16 @@ app.get('/',async(req,res,next)=>{try{const q=String(req.query.q||'').trim(),cat
 <select name="sort" aria-label="តម្រៀប" onchange="this.form.submit()"><option value="name" ${sort=='name'?'selected':''}>Name (A–Z)</option><option value="new" ${sort=='new'?'selected':''}>Newest</option><option value="low" ${sort=='low'?'selected':''}>តម្លៃ៖ ទាប ទៅ ខ្ពស់</option><option value="high" ${sort=='high'?'selected':''}>តម្លៃ៖ ខ្ពស់ ទៅ ទាប</option></select>
 <button class="btn ghost">Apply</button></form>`;
  res.send(page(req,'Our products',`<h1>Our products</h1>${bar}<div class="grid product-grid">${l.map(p=>card(p,cartReturnPath(req))).join('')||'<p>No products match. Clear a filter and try again.</p>'}</div>`,`<meta name="description" content="Shop online at ${esc(SHOP)}">`))
+}catch(e){next(e)}});
+
+app.get('/api/products',async(req,res,next)=>{try{
+ const{rows}=await db.query(`SELECT id,name,price,stock,category,image_url,free_delivery_count AS free_delivery_tier
+ FROM products
+ WHERE status='active'
+ AND char_length(COALESCE(description,''))<=2000
+ AND (image_url IS NULL OR (image_url LIKE '/%' AND image_url NOT LIKE '//%'))
+ ORDER BY LOWER(name),id`);
+ res.json(rows)
 }catch(e){next(e)}});
 
 async function productImages(id,cover){const{rows}=await db.query('SELECT url FROM product_images WHERE product_id=$1 ORDER BY sort,id',[id]);
@@ -542,10 +565,10 @@ const pform=(req,p,action,title,errs=[])=>apage(req,title,`${productImageUploadS
 <label for="fd">Free delivery tier</label><select id="fd" name="free_delivery_count" style="color:${deliveryTier(p).color}" onchange="this.style.color=this.options[this.selectedIndex].style.color">${deliveryTiers.map((tier,index)=>`<option value="${index}" style="color:${tier.color}" ${Number(p.free_delivery_count)===index?'selected':''}>${tier.label}</option>`).join('')}</select>
 <label for="pp">Purchase price ($)</label><input id="pp" type="number" name="purchase_price" step="0.01" min="0" value="${esc(p.purchase_price??0)}" style="width:100%">
 <label for="pr">Price ($)</label><input id="pr" type="number" name="price" step="0.01" min="0" required value="${esc(p.price)}" style="width:100%"><label for="s">Stock quantity</label><input id="s" type="number" name="stock" min="0" step="1" required value="${esc(p.stock)}" style="width:100%">
-<label for="i">Main image</label><input id="i" name="image_url" placeholder="https://... or /img/laptop.webp" value="${esc(p.image_url)}">
+<label for="i">Main image</label><input id="i" name="image_url" placeholder="/uploads/... or /img/laptop.webp" value="${esc(p.image_url)}">
 <input type="file" accept="image/*" aria-label="Upload main image" onchange="handleImageUpload(this,'i',false)">
 <p class="mut" style="margin:4px 0 0">Uploaded photos are saved in the server's uploads directory; image URLs are stored with the product. Max 1MB per photo.</p>
-<label for="ei">Additional images (one per line, optional)</label><textarea id="ei" name="extra_images" rows="4" placeholder="https://...&#10;/img/laptop-2.webp">${esc((p.extra_images||[]).join('\n'))}</textarea>
+<label for="ei">Additional images (one per line, optional)</label><textarea id="ei" name="extra_images" rows="4" placeholder="/uploads/...&#10;/img/laptop-2.webp">${esc((p.extra_images||[]).join('\n'))}</textarea>
 <input type="file" accept="image/*" multiple aria-label="Upload additional images" onchange="handleImageUpload(this,'ei',true)">
 <label for="st">Status</label><select id="st" name="status"><option value="active" ${p.status!='inactive'?'selected':''}>Active (visible in shop)</option><option value="inactive" ${p.status=='inactive'?'selected':''}>Inactive (hidden)</option></select>
 <div class="row"><button class="acc">Save</button><a class="btn ghost" href="/admin/products">Cancel</a></div></form>`);
@@ -553,7 +576,7 @@ const MAX_IMAGE_BYTES=1024*1024;
 const IMAGE_DATA_RE=/^data:image\/(jpeg|png|gif|webp);base64,([A-Za-z0-9+/]+={0,2})$/i;
 const UPLOAD_DIR=path.join(__dirname,'public','uploads');
 const IMAGE_TYPES={'image/jpeg':'jpg','image/png':'png','image/gif':'gif','image/webp':'webp'};
-const isImageRef=u=>/^https?:\/\//i.test(u)||/^\//.test(u);
+const isImageRef=u=>u.startsWith('/')&&!u.startsWith('//');
 async function saveImageFile(data,extension){
  const filename=crypto.randomBytes(16).toString('hex')+'.'+extension;
  await fs.promises.mkdir(UPLOAD_DIR,{recursive:true});
@@ -579,7 +602,7 @@ async function migrateLegacyImageRefs(){
   {table:'products',idColumn:'id',imageColumn:'image_url'},
   {table:'product_images',idColumn:'id',imageColumn:'url'}
  ]){
-  const{rows}=await db.query(`SELECT ${idColumn},${imageColumn} FROM ${table} WHERE ${imageColumn} ILIKE 'data:image/%'`);
+  const{rows}=await db.query(`SELECT ${idColumn},${imageColumn} FROM ${table} WHERE ${imageColumn} ~* '^data:image/(jpeg|png|gif|webp);base64,'`);
   for(const row of rows){
    const imageUrl=await migrateLegacyImageRef(row[imageColumn]);
    await db.query(`UPDATE ${table} SET ${imageColumn}=$1 WHERE ${idColumn}=$2`,[imageUrl,row[idColumn]])
@@ -598,13 +621,13 @@ app.post('/admin/products/upload-image',(req,res,next)=>imageUploadParser(req,re
  const imageUrl=await saveUploadedImage(req.body,contentType);
  res.json({image_url:imageUrl})
 }catch(e){if(e.status===400)return res.status(400).json({error:e.message});next(e)}});
-function readProd(b){const p={name:String(b.name||'').trim(),description:String(b.description||'').trim(),category:String(b.category||'').trim()||'General',free_delivery_count:Number(b.free_delivery_count),price:Number(b.price),purchase_price:Number(b.purchase_price||0),stock:Number(b.stock),image_url:String(b.image_url||'').trim(),status:b.status=='inactive'?'inactive':'active',
+function readProd(b){const p={name:String(b.name||'').trim(),description:String(b.description||'').trim(),category:String(b.category||'').trim()||'General',free_delivery_count:Number(b.free_delivery_count),price:Number(b.price),purchase_price:Number(b.purchase_price||0),stock:Number(b.stock),image_url:String(b.image_url||'').trim()||null,status:b.status=='inactive'?'inactive':'active',
   extra_images:String(b.extra_images||'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean).slice(0,8)},e=[];
  if(!p.name||p.name.length>120)e.push('Name is required (max 120 characters)');if(p.description.length>2000)e.push('Description is too long');if(p.category.length>40)e.push('Category is too long');
  if(![0,1,2].includes(p.free_delivery_count))e.push('Free delivery tier must be 0, 1, or 2');
  if(!(p.price>=0)||p.price>1e6)e.push('Price must be 0 or more');if(!(p.purchase_price>=0)||p.purchase_price>1e6)e.push('Purchase price must be 0 or more');if(!Number.isInteger(p.stock)||p.stock<0)e.push('Stock must be a whole number, 0 or more');
- if(p.image_url&&!isImageRef(p.image_url))e.push('Main image must be an uploaded photo or a URL starting with http://, https:// or /');
- for(const u of p.extra_images)if(!isImageRef(u))e.push('Each additional image must be an uploaded photo or a URL starting with http://, https:// or /');
+ if(p.image_url&&!isImageRef(p.image_url))e.push('Main image must be an uploaded photo or a path starting with /');
+ for(const u of p.extra_images)if(!isImageRef(u))e.push('Each additional image must be a path starting with /');
  return{p,e}}
 async function saveExtraImages(id,urls){await db.query('DELETE FROM product_images WHERE product_id=$1',[id]);
  for(let i=0;i<urls.length;i++)await db.query('INSERT INTO product_images(product_id,url,sort) VALUES($1,$2,$3)',[id,urls[i],i])}
