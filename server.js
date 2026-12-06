@@ -985,7 +985,13 @@ app.get('/admin/reports',async(req,res,next)=>{try{
  const rangeDateCond=isAll?'':`AND (created_at::timestamptz AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date`;
  const rangeDateCondO=isAll?'':`AND (o.created_at::timestamptz AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date`;
  const rangeParams=isAll?[]:[TZ,from,to];
- const{rows:perf,totals:perfTotals,orders:perfOrders}=await reportProductSales(rangeDateCondO,rangeParams,true,selectedCategories);
+ const{rows:perf,orders:perfOrders}=await reportProductSales(rangeDateCondO,rangeParams,true,selectedCategories);
+ const perfTotals=perf.reduce((totals,sale)=>({
+  qty:totals.qty+sale.pqty,
+  rev:totals.rev+sale.prev,
+  cost:totals.cost+sale.pcost,
+  profit:totals.profit+sale.pprofit
+ }),{qty:0,rev:0,cost:0,profit:0});
  const{rows:rangePendingRows}=await db.query(`SELECT COALESCE(SUM(total),0) total,COUNT(*) n FROM orders WHERE payment_status='Pending' ${rangeDateCond}`,rangeParams);
  const rangeRev=r2(perfTotals.rev),rangeCost=r2(perfTotals.cost),rangeOrders=perfOrders;
  const rangePendingTotal=r2(rangePendingRows[0].total),rangePendingOrders=Number(rangePendingRows[0].n);
@@ -1008,6 +1014,7 @@ app.get('/admin/reports',async(req,res,next)=>{try{
  const categoryOptions=`<label class="reports-category-option"><input type="checkbox" name="all_categories" value="1" data-report-category data-report-all-categories ${selectedCategories.length?'':'checked'}>All Categories</label>${availableCategories.map(category=>`<label class="reports-category-option"><input type="checkbox" name="categories" value="${esc(category)}" data-report-category data-report-category-option ${selectedCategories.includes(category)?'checked':''}>${esc(category)}</label>`).join('')}`;
  const dateFilterBar=`<form method="get" action="/admin/reports" data-reports-filter-form class="reports-filters no-print" style="margin-bottom:16px">
 ${isAll?'<input type="hidden" name="all" value="1">':''}${selectedBrand?`<input type="hidden" name="brand" value="${esc(selectedBrand)}">`:''}
+<div class="reports-toolbar">
 <div class="reports-presets">
 <a class="btn ghost reports-filter-link" href="${filterHref({from:todayStr,to:todayStr})}">Today</a>
 <a class="btn ghost reports-filter-link" href="${filterHref({from:weekFrom,to:todayStr})}">This Week</a>
@@ -1022,6 +1029,7 @@ ${isAll?'<input type="hidden" name="all" value="1">':''}${selectedBrand?`<input 
 <button>Apply</button>
 <a class="btn ghost" href="/admin/reports/export?${exportQs}">Export Excel</a>
 <button type="button" onclick="window.print()">Export PDF</button>
+</div>
 </div>
 </form>`;
  res.send(apage(req,'Reports',`<div id="reports-content"><h1>Reports</h1>

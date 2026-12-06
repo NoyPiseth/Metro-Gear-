@@ -95,8 +95,9 @@ table{border-collapse:collapse;width:100%;background:var(--card)}th,td{text-alig
 .tw>.admin-order-history-table,.table-responsive>.admin-order-history-table{min-width:900px}
 .tw>.report-sales-table,.table-responsive>.report-sales-table{min-width:640px}
 .tw>.report-other-table,.table-responsive>.report-other-table{min-width:620px}
-.admin-products-table td:nth-child(2),.report-sales-table td:first-child{overflow-wrap:break-word;word-break:normal;line-height:1.45}
-.reports-filters{display:flex;flex-flow:row nowrap;align-items:center;gap:6px;width:100%}
+.admin-products-table td:nth-child(2),.report-sales-table td:first-child{overflow-wrap:break-word;word-break:break-word;line-height:1.45}
+.reports-filters{width:100%}
+.reports-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:12px;width:100%}
 .reports-presets,.reports-date-range,.reports-actions{display:flex;align-items:center;gap:4px;flex:0 0 auto}
 .reports-presets .btn,.reports-actions .btn,.reports-actions button{padding:6px 5px;font-size:13px;white-space:nowrap}
 .reports-date-field{display:flex;align-items:center;gap:4px;flex:0 0 auto;margin:0;white-space:nowrap}
@@ -104,7 +105,7 @@ table{border-collapse:collapse;width:100%;background:var(--card)}th,td{text-alig
 .reports-category-dropdown{flex:0 0 138px}
 .reports-category-dropdown>summary{padding:7px 8px;font-size:13px}
 .reports-actions{justify-content:flex-start;flex-wrap:nowrap}
-.reports-other-form{display:grid;grid-template-columns:minmax(130px,1fr) minmax(200px,2fr) minmax(125px,1fr) minmax(150px,1fr) auto;align-items:end;gap:10px}
+.reports-other-form{display:grid;grid-template-columns:1.5fr 2fr 1fr 1.5fr auto;align-items:end;gap:12px}
 .reports-other-field{display:flex;flex-direction:column;gap:4px;min-width:0;margin:0}
 .reports-other-description{min-width:0}
 .reports-other-field input,.reports-other-field select{display:block;width:100%;min-width:0}
@@ -136,20 +137,21 @@ table{border-collapse:collapse;width:100%;background:var(--card)}th,td{text-alig
  .admin-order-history-table td[colspan]{display:block}
  .admin-order-history-table td[colspan]:before{content:none}
 
- .reports-filters{display:flex;align-items:stretch;flex-direction:column;flex-wrap:nowrap;width:100%}
+ .reports-toolbar{flex-direction:column;align-items:stretch}
  .reports-presets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
  .reports-presets .btn{min-height:40px;display:flex;align-items:center;justify-content:center;text-align:center;padding:7px 8px}
  .reports-date-range{width:100%;display:flex;flex-direction:column;gap:8px}
  .reports-date-field{display:flex;flex-direction:column;align-items:stretch;gap:3px;min-width:0}
  .reports-filters input[type=date],.reports-other-form input,.reports-other-form select{display:block;width:100%;max-width:100%;min-width:0}
  .reports-filters .reports-date-field input[type=date]{width:100%;min-width:0;min-height:40px;padding:6px}
+ .reports-toolbar>.reports-presets,.reports-toolbar>.reports-date-range,.reports-toolbar>.reports-category-dropdown,.reports-toolbar>.reports-actions{width:100%}
  .reports-category-dropdown,.reports-category-dropdown>summary{width:100%;min-height:40px}
  .reports-actions{width:100%;justify-content:flex-start;flex-wrap:wrap}
  .reports-actions>*{flex:1 1 100%;min-width:0;min-height:40px;text-align:center}
  .reports-category-menu{width:100%}
 
- .reports-other-form{display:flex;align-items:stretch;flex-direction:column;gap:6px}
- .reports-other-field,.reports-other-description{width:100%;min-width:0;flex:1 1 auto;margin:0}
+ .reports-other-form{display:grid;grid-template-columns:1fr;align-items:stretch;gap:8px}
+ .reports-other-field,.reports-other-description{width:100%;min-width:0;margin:0}
  .reports-other-form input,.reports-other-form select{width:100%;max-width:100%;min-height:40px;flex:1 1 auto}
  .reports-other-form button{width:100%;min-height:40px;margin-top:6px}
  .reports-other-brand-filter{align-items:stretch;flex-direction:column}
