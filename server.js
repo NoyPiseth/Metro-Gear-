@@ -18,6 +18,10 @@ CREATE TABLE IF NOT EXISTS users(email TEXT PRIMARY KEY,name TEXT NOT NULL,salt 
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,email TEXT NOT NULL,created BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS product_images(id SERIAL PRIMARY KEY,product_id INTEGER NOT NULL,url TEXT NOT NULL,sort INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS expenses(id SERIAL PRIMARY KEY,title TEXT NOT NULL,amount NUMERIC(10,2) NOT NULL DEFAULT 0,expense_date DATE NOT NULL DEFAULT CURRENT_DATE,created_at TIMESTAMPTZ DEFAULT NOW());`);
+ const{rows:reportTableRows}=await db.query("SELECT to_regclass('public.report_other_entries') IS NOT NULL AS exists");
+ if(!reportTableRows[0].exists){
+  await db.query(fs.readFileSync(path.join(__dirname,'migrations','001-report-other-entries.sql'),'utf8'))
+ }
  await db.query(`
 ALTER TABLE products DROP CONSTRAINT IF EXISTS products_image_url_path_check;
 ALTER TABLE product_images DROP CONSTRAINT IF EXISTS product_images_url_path_check;`);
@@ -729,16 +733,32 @@ app.get('/admin/orders/:id/invoice',async(req,res,next)=>{try{
  res.send(invoicePage(o,it))
 }catch(e){next(e)}});
 
-const reportsReturnQs=req=>req.query.all=='1'?'all=1':(req.query.from&&req.query.to?`from=${encodeURIComponent(req.query.from)}&to=${encodeURIComponent(req.query.to)}`:'');
-app.post('/admin/reports/expenses',async(req,res,next)=>{try{
- const title=String(req.body.title||'').trim(),amount=Number(req.body.amount),expense_date=String(req.body.expense_date||'').trim();
- if(!title||title.length>120||!Number.isFinite(amount)||amount<0||expense_date&&!validDate(expense_date))return res.status(400).send('Invalid expense title, amount, or date');
- await db.query('INSERT INTO expenses(title,amount,expense_date) VALUES($1,$2,$3)',[title,amount,expense_date||new Date().toISOString().slice(0,10)]);
+const reportCategoryValues=req=>{
+ const value=req.query.categories,values=Array.isArray(value)?value:[value];
+ return [...new Set(values.filter(v=>typeof v==='string'&&v.trim()).map(v=>v.trim()))]
+};
+const reportQueryString=({all=false,from,to,categories=[]})=>{
+ const params=new URLSearchParams();
+ if(all)params.set('all','1');
+ else if(from&&to){params.set('from',from);params.set('to',to)}
+ categories.forEach(category=>params.append('categories',category));
+ return params.toString()
+};
+const reportsReturnQs=req=>reportQueryString({
+ all:req.query.all=='1',
+ from:validDate(req.query.from)?req.query.from:'',
+ to:validDate(req.query.to)?req.query.to:'',
+ categories:reportCategoryValues(req).filter(category=>category!=='all')
+});
+app.post('/admin/reports/other',async(req,res,next)=>{try{
+ const description=String(req.body.description||'').trim(),brand=String(req.body.brand||''),amountValue=String(req.body.amount??'').trim(),amount=amountValue===''?NaN:Number(amountValue),entryDate=String(req.body.entry_date||'').trim();
+ if(!description||description.length>120||!['Metro Gear','Vera Case'].includes(brand)||!Number.isFinite(amount)||Math.abs(amount)>=100000000||entryDate&&!validDate(entryDate))return res.status(400).send('Invalid brand, description, amount, or date');
+ await db.query('INSERT INTO report_other_entries(brand,description,amount,entry_date) VALUES($1,$2,$3,$4)',[brand,description,amount,entryDate||new Date().toISOString().slice(0,10)]);
  const qs=reportsReturnQs(req);
  res.redirect('/admin/reports'+(qs?'?'+qs:''))
 }catch(e){next(e)}});
-app.post('/admin/reports/expenses/:id/delete',async(req,res,next)=>{try{
- await db.query('DELETE FROM expenses WHERE id=$1',[int(req.params.id)]);
+app.post('/admin/reports/other/:id/delete',async(req,res,next)=>{try{
+ await db.query('DELETE FROM report_other_entries WHERE id=$1',[int(req.params.id)]);
  const qs=reportsReturnQs(req);
  res.redirect('/admin/reports'+(qs?'?'+qs:''))
 }catch(e){next(e)}});
@@ -758,14 +778,15 @@ function parseOrderItems(value){
   return item
  }).filter(item=>item&&typeof item==='object'&&!Array.isArray(item))
 }
-async function reportProductSales(rangeDateCondO,rangeParams,includePending=false){
+async function reportProductSales(rangeDateCondO,rangeParams,includePending=false,selectedCategories=[]){
  const orderStatuses=includePending?"('Paid','Completed','Pending')":"('Paid','Completed')";
  const{rows:orders}=await db.query(`SELECT o.id,o.payment_status,to_jsonb(o)->'items' items
  FROM orders o WHERE o.payment_status IN ${orderStatuses} ${rangeDateCondO}`,rangeParams);
  const orderIds=orders.map(o=>o.id);
- const{rows:normalizedItems}=orderIds.length?await db.query(`SELECT oi.order_id,oi.product_id,oi.name,oi.qty,oi.price,oi.purchase_price,p.purchase_price current_purchase_price,p.image_url
+ const{rows:normalizedItems}=orderIds.length?await db.query(`SELECT oi.order_id,oi.product_id,oi.name,oi.qty,oi.price,oi.purchase_price,p.purchase_price current_purchase_price,p.image_url,p.category,
+ ($2::text[] IS NULL OR p.category=ANY($2::text[])) category_match
  FROM order_items oi LEFT JOIN products p ON p.id=oi.product_id
- WHERE oi.order_id=ANY($1::int[])`,[orderIds]):{rows:[]};
+ WHERE oi.order_id=ANY($1::int[])`,[orderIds,selectedCategories.length?selectedCategories:null]):{rows:[]};
  const normalizedByOrder=new Map();
  for(const item of normalizedItems){
   if(!normalizedByOrder.has(item.order_id))normalizedByOrder.set(item.order_id,[]);
@@ -773,12 +794,18 @@ async function reportProductSales(rangeDateCondO,rangeParams,includePending=fals
  }
  const sales=new Map();
  let paidCost=0;
+ const productCategories=new Map();
+ if(selectedCategories.length){
+  const{rows:categoryRows}=await db.query('SELECT id,category FROM products');
+  for(const product of categoryRows)productCategories.set(String(product.id),product.category)
+ }
  const addItem=(item,paid)=>{
   const name=String(item.name??item.title??'').trim();
   const qty=Number(item.qty??item.quantity),price=Number(item.price);
   const rawCost=item.cost??item.purchase_price??item.current_purchase_price??0,cost=Number(rawCost);
   if(!name||!Number.isFinite(qty)||qty<=0||!Number.isFinite(price)||price<0||!Number.isFinite(cost)||cost<0)return;
   if(paid)paidCost+=qty*cost;
+  if(selectedCategories.length&&!(item.category_match??selectedCategories.includes(item.category)))return;
   const productId=item.product_id??item.productId;
   const key=productId==null?'name:'+name.toLowerCase():'id:'+productId;
   const sale=sales.get(key)||{name,image_url:item.image_url||'',qty:0,revenue:0,cost:0};
@@ -795,7 +822,10 @@ async function reportProductSales(rangeDateCondO,rangeParams,includePending=fals
    normalized.forEach(item=>addItem(item,paid));
    continue
   }
-  parseOrderItems(order.items).forEach(item=>addItem(item,paid))
+  parseOrderItems(order.items).forEach(item=>{
+   const productId=item.product_id??item.productId;
+   addItem({...item,category:productCategories.get(String(productId))??item.category},paid)
+  })
  }
  const rows=[...sales.values()].map(sale=>({
   name:sale.name,image_url:sale.image_url,pqty:sale.qty,prev:r2(sale.revenue),pcost:r2(sale.cost),pprofit:r2(sale.revenue-sale.cost)
@@ -818,47 +848,59 @@ app.get('/admin/reports',async(req,res,next)=>{try{
  const from=isAll?'':(validDate(req.query.from)?req.query.from:monthFromDay);
  const to=isAll?'':(validDate(req.query.to)?req.query.to:todayStr);
  if(!isAll&&from>to)return res.status(400).send('Invalid from/to date');
+ const{rows:categoryRows}=await db.query("SELECT DISTINCT category FROM products WHERE category IS NOT NULL AND BTRIM(category)<>'' ORDER BY category");
+ const availableCategories=categoryRows.map(row=>row.category);
+ const requestedCategories=reportCategoryValues(req);
+ const selectedCategories=requestedCategories.includes('all')?[]:availableCategories.filter(category=>requestedCategories.includes(category));
  const rangeDateCond=isAll?'':`AND (created_at::timestamptz AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date`;
  const rangeDateCondO=isAll?'':`AND (o.created_at::timestamptz AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date`;
  const rangeParams=isAll?[]:[TZ,from,to];
  const{rows:rangeRevRows}=await db.query(`SELECT COALESCE(SUM(total),0) rev,COUNT(*) n FROM orders WHERE payment_status IN ('Paid','Completed') ${rangeDateCond}`,rangeParams);
- const{rows:perf,totals:perfTotals,paidCost}=await reportProductSales(rangeDateCondO,rangeParams,true);
+ const{rows:perf,totals:perfTotals,paidCost}=await reportProductSales(rangeDateCondO,rangeParams,true,selectedCategories);
  const{rows:rangePendingRows}=await db.query(`SELECT COALESCE(SUM(total),0) total,COUNT(*) n FROM orders WHERE payment_status='Pending' ${rangeDateCond}`,rangeParams);
  const rangeRev=r2(rangeRevRows[0].rev),rangeCost=paidCost,rangeProfit=r2(rangeRev-rangeCost),rangeOrders=Number(rangeRevRows[0].n);
  const rangePendingTotal=r2(rangePendingRows[0].total),rangePendingOrders=Number(rangePendingRows[0].n);
- const expenseDateCond=isAll?'':`WHERE expense_date BETWEEN $1::date AND $2::date`;
- const expenseParams=isAll?[]:[from,to];
- const{rows:expenses}=await db.query(`SELECT * FROM expenses ${expenseDateCond} ORDER BY expense_date DESC,id DESC`,expenseParams);
+ const otherDateCond=isAll?'':`WHERE entry_date BETWEEN $1::date AND $2::date`;
+ const otherParams=isAll?[]:[from,to];
+ const[{rows:otherEntries},{rows:otherTotals}]=await Promise.all([
+  db.query(`SELECT * FROM report_other_entries ${otherDateCond} ORDER BY entry_date DESC,id DESC`,otherParams),
+  db.query(`SELECT COALESCE(SUM(amount),0) total FROM report_other_entries ${otherDateCond}`,otherParams)
+ ]);
  const dateOnly=d=>d instanceof Date?d.toISOString().slice(0,10):String(d).slice(0,10);
- const expensesTotal=r2(expenses.reduce((a,e)=>a+Number(e.amount),0));
- const netProfit=r2(rangeRev-rangeCost-expensesTotal);
+ const otherTotal=r2(otherTotals[0].total);
+ const signedAmount=n=>Number(n)<0?'-'+M(Math.abs(Number(n))):M(n);
+ const netProfit=r2(rangeRev-rangeCost+otherTotal);
  const rangeLabel=isAll?'All time':`${esc(from)} to ${esc(to)}`;
- const exportQs=isAll?'all=1':`from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
- const dateFilterBar=`<form method="get" class="row no-print" style="margin-bottom:16px">
-<a class="btn ghost" href="?from=${todayStr}&amp;to=${todayStr}">Today</a>
-<a class="btn ghost" href="?from=${weekFrom}&amp;to=${todayStr}">This Week</a>
-<a class="btn ghost" href="?from=${monthFromDay}&amp;to=${todayStr}">This Month</a>
-<a class="btn ghost" href="?all=1">All Time</a>
+ const exportQs=reportQueryString({all:isAll,from,to,categories:selectedCategories});
+ const filterHref=({all=false,from:filterFrom,to:filterTo})=>`?${reportQueryString({all,from:filterFrom,to:filterTo,categories:selectedCategories})}`;
+ const categoryOptions=`<option value="all" ${selectedCategories.length?'':'selected'}>All categories</option>${availableCategories.map(category=>`<option value="${esc(category)}" ${selectedCategories.includes(category)?'selected':''}>${esc(category)}</option>`).join('')}`;
+ const dateFilterBar=`<form method="get" class="row reports-filters no-print" style="margin-bottom:16px">
+<a class="btn ghost" href="${filterHref({from:todayStr,to:todayStr})}">Today</a>
+<a class="btn ghost" href="${filterHref({from:weekFrom,to:todayStr})}">This Week</a>
+<a class="btn ghost" href="${filterHref({from:monthFromDay,to:todayStr})}">This Month</a>
+<a class="btn ghost" href="${filterHref({all:true})}">All Time</a>
 <label for="from" style="margin:0">From</label><input id="from" type="date" name="from" value="${esc(from)}" onclick="this.showPicker?.()" ondblclick="this.showPicker?.()">
 <label for="to" style="margin:0">To</label><input id="to" type="date" name="to" value="${esc(to)}" onclick="this.showPicker?.()" ondblclick="this.showPicker?.()">
+<label for="report-categories" style="margin:0">Categories</label><select id="report-categories" name="categories" multiple size="3" aria-label="Filter product sales by category">${categoryOptions}</select>
 <button>Apply</button>
 <a class="btn ghost" href="/admin/reports/export?${exportQs}">Export Excel (CSV)</a>
 <button type="button" onclick="window.print()">Export PDF</button>
-</form>`;
+</form><script>(()=>{const select=document.getElementById('report-categories');if(!select)return;let previous=new Set(Array.from(select.selectedOptions).map(option=>option.value));select.addEventListener('change',()=>{const current=new Set(Array.from(select.selectedOptions).map(option=>option.value));const added=Array.from(current).find(value=>!previous.has(value));if(added==='all'){Array.from(select.options).forEach(option=>{option.selected=option.value==='all'})}else if(added){const all=select.querySelector('option[value="all"]');if(all)all.selected=false}else if(!current.size){const all=select.querySelector('option[value="all"]');if(all)all.selected=true}previous=new Set(Array.from(select.selectedOptions).map(option=>option.value))})})();</script>`;
  res.send(apage(req,'Reports',`<h1>Reports</h1>
 ${dateFilterBar}
 <h2>${rangeLabel}</h2>
-<div class="grid"><div class="card"><div class="mut">Revenue</div><div class="price">${M(rangeRev)}</div></div><div class="card"><div class="mut">Cost</div><div class="price">${M(rangeCost)}</div></div><div class="card"><div class="mut">Other Expenses</div><div class="price">${M(expensesTotal)}</div></div><div class="card"><div class="mut">Profit</div><div class="price">${M(netProfit)}</div></div><div class="card"><div class="mut">Orders</div><div class="price">${rangeOrders}</div></div><div class="card"><div class="mut">Pending (Telegram)</div><div class="price">${rangePendingOrders} / ${M(rangePendingTotal)}</div></div></div>
+<div class="grid"><div class="card"><div class="mut">Revenue</div><div class="price">${M(rangeRev)}</div></div><div class="card"><div class="mut">Cost</div><div class="price">${M(rangeCost)}</div></div><div class="card"><div class="mut">Other</div><div class="price ${otherTotal<0?'bad':otherTotal>0?'ok':''}">${signedAmount(otherTotal)}</div></div><div class="card"><div class="mut">Profit</div><div class="price">${M(netProfit)}</div></div><div class="card"><div class="mut">Orders</div><div class="price">${rangeOrders}</div></div><div class="card"><div class="mut">Pending (Telegram)</div><div class="price">${rangePendingOrders} / ${M(rangePendingTotal)}</div></div></div>
 <h2 style="margin-top:28px">Product Sales Breakdown</h2>
 ${perf.length?`<div class="tw"><table><tr><th>Product Name</th><th>Units Sold</th><th>Revenue</th><th>Cost</th><th>Profit</th></tr>${perf.map(p=>`<tr><td>${p.image_url?`<img src="${esc(p.image_url)}" style="width:36px;height:36px;object-fit:cover;border-radius:6px;vertical-align:middle;margin-right:8px">`:`<span style="display:inline-block;width:36px;height:36px;border-radius:6px;vertical-align:middle;margin-right:8px;background:#eee"></span>`}${esc(p.name)}</td><td>${p.pqty}</td><td>${M(p.prev)}</td><td>${M(p.pcost)}</td><td>${M(p.pprofit)}</td></tr>`).join('')}<tfoot><tr style="font-weight:700"><td>Total</td><td>${perfTotals.qty}</td><td>${M(perfTotals.rev)}</td><td>${M(perfTotals.cost)}</td><td>${M(perfTotals.profit)}</td></tr></tfoot></table></div>`:'<p class="mut">No product sales recorded in this period.</p>'}
-<h2 style="margin-top:28px">Other Expenses</h2>
-<form method="post" action="/admin/reports/expenses?${exportQs}" class="row no-print">
-<label for="et" style="margin:0">Title</label><input id="et" name="title" required maxlength="120" placeholder="e.g., FB Boost, Packing">
-<label for="ea" style="margin:0">Amount</label><input id="ea" type="number" name="amount" step="0.01" min="0" required style="width:120px">
-<label for="ed" style="margin:0">Date</label><input id="ed" type="date" name="expense_date" value="${esc(todayStr)}" onclick="this.showPicker?.()" ondblclick="this.showPicker?.()">
-<button>Add Expense</button>
+<h2 style="margin-top:28px">Other</h2>
+<form method="post" action="/admin/reports/other?${exportQs}" class="row no-print">
+<label for="ob" style="margin:0">Brand</label><select id="ob" name="brand" required><option value="" selected disabled>Select a brand</option><option>Metro Gear</option><option>Vera Case</option></select>
+<label for="od" style="margin:0">Description</label><input id="od" name="description" required maxlength="120" placeholder="e.g., FB Boost, refund">
+<label for="oa" style="margin:0">Amount</label><input id="oa" type="number" name="amount" step="0.01" min="-99999999.99" max="99999999.99" required style="width:140px">
+<label for="oe" style="margin:0">Date</label><input id="oe" type="date" name="entry_date" value="${esc(todayStr)}" onclick="this.showPicker?.()" ondblclick="this.showPicker?.()">
+<button>Add Entry</button>
 </form>
-${expenses.length?`<div class="tw"><table><tr><th>Date</th><th>Description</th><th>Amount</th><th></th></tr>${expenses.map(e=>`<tr><td>${esc(dateOnly(e.expense_date))}</td><td>${esc(e.title)}</td><td>${M(e.amount)}</td><td><form method="post" action="/admin/reports/expenses/${e.id}/delete" class="no-print" onsubmit="return confirm('Delete this expense?')" style="margin:0"><button class="del">Delete</button></form></td></tr>`).join('')}<tfoot><tr style="font-weight:700"><td colspan="2">Total</td><td>${M(expensesTotal)}</td><td></td></tr></tfoot></table></div>`:'<p class="mut">No expenses recorded in this period.</p>'}
+${otherEntries.length?`<div class="tw"><table><tr><th>Date</th><th>Brand</th><th>Description</th><th>Amount</th><th></th></tr>${otherEntries.map(entry=>`<tr><td>${esc(dateOnly(entry.entry_date))}</td><td>${esc(entry.brand)}</td><td>${esc(entry.description)}</td><td class="${Number(entry.amount)<0?'bad':Number(entry.amount)>0?'ok':''}">${signedAmount(entry.amount)}</td><td><form method="post" action="/admin/reports/other/${entry.id}/delete?${exportQs}" class="no-print" onsubmit="return confirm('Delete this entry?')" style="margin:0"><button class="del">Delete</button></form></td></tr>`).join('')}<tfoot><tr style="font-weight:700"><td colspan="3">Net Total</td><td class="${otherTotal<0?'bad':otherTotal>0?'ok':''}">${signedAmount(otherTotal)}</td><td></td></tr></tfoot></table></div>`:'<p class="mut">No entries recorded in this period.</p>'}
 `))
 }catch(e){next(e)}});
 
@@ -867,10 +909,14 @@ app.get('/admin/reports/export',async(req,res,next)=>{try{
  const from=isAll?'':(validDate(req.query.from)?req.query.from:'');
  const to=isAll?'':(validDate(req.query.to)?req.query.to:'');
  if(!isAll&&(!from||!to||from>to))return res.status(400).send('Invalid from/to date');
+ const{rows:categoryRows}=await db.query("SELECT DISTINCT category FROM products WHERE category IS NOT NULL AND BTRIM(category)<>'' ORDER BY category");
+ const availableCategories=categoryRows.map(row=>row.category);
+ const requestedCategories=reportCategoryValues(req);
+ const selectedCategories=requestedCategories.includes('all')?[]:availableCategories.filter(category=>requestedCategories.includes(category));
  const TZ=process.env.SHOP_TZ||'Asia/Phnom_Penh';
  const rangeDateCondO=isAll?'':`AND (o.created_at::timestamptz AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date`;
  const rangeParams=isAll?[]:[TZ,from,to];
- const{rows:perf,totals:perfTotals}=await reportProductSales(rangeDateCondO,rangeParams,true);
+ const{rows:perf,totals:perfTotals}=await reportProductSales(rangeDateCondO,rangeParams,true,selectedCategories);
  const csvCell=v=>{
   let value=v;
   if(typeof value==='string'){

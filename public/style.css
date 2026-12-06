@@ -39,6 +39,7 @@ h1{font-size:28px;margin:0 0 14px}h2{font-size:20px}a{color:var(--ink)}
 .product-badges .tag,.product-badges .delivery-tier{margin:0;padding:3px 10px;border:1px solid var(--line);border-radius:999px;background:#fff;line-height:1.4}
 .product-badges .delivery-tier{font-size:13px}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.reports-filters label{margin:0}.reports-filters input[type=date]{width:150px}.reports-filters select[multiple]{width:190px;min-height:76px}
 .bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:16px}.bar input,.bar select{width:auto;flex:1 1 160px}
 .btn,button{background:var(--ink);color:#fff;border:0;border-radius:6px;padding:8px 14px;font:inherit;font-weight:600;cursor:pointer;text-decoration:none;display:inline-block}
 .btn.ghost{background:none;color:var(--ink);border:1px solid var(--line)}.btn.fb{background:#1877f2}.btn.tg{background:#229ed9}.btn.acc,button.acc{background:var(--acc);color:#141414}button.del{background:var(--bad)}button:disabled{opacity:.45;cursor:not-allowed}
