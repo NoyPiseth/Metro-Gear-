@@ -1,6 +1,6 @@
 # Mekong Shop: E-Commerce (Server-Side Rendering)
 
-Express (Node.js) + SQLite. Every page is rendered to HTML ON THE SERVER and sent ready to display
+Express (Node.js) + PostgreSQL. Every page is rendered to HTML ON THE SERVER and sent ready to display
 (view the page source in a browser: the products are already in the HTML, no JavaScript is needed). Good for speed and SEO.
 
 ## Requirement checklist
@@ -20,7 +20,7 @@ Express (Node.js) + SQLite. Every page is rendered to HTML ON THE SERVER and sen
 URL: `/admin/login`   Username: `admin`   Password: `admin123` (default; set your own with ADMIN_PASSWORD before submitting)
 
 ## Product images
-Product image uploads are written as files under `public/uploads/`; PostgreSQL stores only relative paths (for example, `/uploads/<filename>.jpg`). Existing Base64 product and gallery images are moved to that directory at startup; external image URLs are cleared. Database constraints and product form validation allow only local paths. `GET /api/products` returns active products with paths and excludes products with descriptions over 2,000 characters; descriptions are not included in its response. To retain uploaded images across restarts or redeploys, configure persistent storage for `public/uploads/`.
+New product image uploads are stored as Base64 data URLs in PostgreSQL (`products.image_url` and `product_images.url`), so they do not depend on files in Render's temporary filesystem. Existing local image paths remain supported. Startup removes the former path-only database constraints and leaves existing image values intact. `GET /api/products` returns the full `image_url` value, including Base64 image data, for active products and excludes products with descriptions over 2,000 characters; descriptions are not included in its response.
 
 ## KHQR payment (Bakong)
 The checkout page shows a **dynamic KHQR code with the exact order amount** (generated with the official `bakong-khqr` SDK), then checks the payment.
