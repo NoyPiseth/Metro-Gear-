@@ -277,7 +277,7 @@ app.get('/product/:id',async(req,res,next)=>{try{
  const{rows}=await db.query("SELECT * FROM products WHERE id=$1 AND status='active'",[int(req.params.id)]);
  const p=rows[0];if(!p)return notFound(req,res);
  const baseUrl=process.env.BASE_URL||`${req.protocol}://${req.get('host')}`,url=baseUrl+'/product/'+p.id;
- const img=p.image_url&&!IMAGE_DATA_RE.test(p.image_url)?(/^https?:/.test(p.image_url)?p.image_url:baseUrl+p.image_url):'',u=encodeURIComponent(url);
+ const img=p.image_url&&!IMAGE_DATA_RE.test(p.image_url)?(/^https?:/i.test(p.image_url)?p.image_url:baseUrl+p.image_url):'',u=encodeURIComponent(url);
  const imgs=await productImages(p.id,p.image_url);if(!imgs.length)imgs.push('/img/none.svg');
  res.send(page(req,p.name,`<p><button type="button" class="back-products" onclick="window.history.back()">&larr; Back to products</button></p><div class="two"><div><div class="product-gallery" aria-label="Product photos"><img id="mainImg" src="${esc(imgs[0])}" alt="${esc(p.name)}" style="width:100%;border-radius:10px;aspect-ratio:1/1;object-fit:cover">
 ${imgs.length>1?`<button type="button" class="gallery-arrow gallery-prev" data-gallery-step="-1" aria-label="Previous photo"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button><button type="button" class="gallery-arrow gallery-next" data-gallery-step="1" aria-label="Next photo"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>`:''}
@@ -555,10 +555,10 @@ const pform=(req,p,action,title,errs=[])=>apage(req,title,`${productImageUploadS
 <label for="fd">Free delivery tier</label><select id="fd" name="free_delivery_count" style="color:${deliveryTier(p).color}" onchange="this.style.color=this.options[this.selectedIndex].style.color">${deliveryTiers.map((tier,index)=>`<option value="${index}" style="color:${tier.color}" ${Number(p.free_delivery_count)===index?'selected':''}>${tier.label}</option>`).join('')}</select>
 <label for="pp">Purchase price ($)</label><input id="pp" type="number" name="purchase_price" step="0.01" min="0" value="${esc(p.purchase_price??0)}" style="width:100%">
 <label for="pr">Price ($)</label><input id="pr" type="number" name="price" step="0.01" min="0" required value="${esc(p.price)}" style="width:100%"><label for="s">Stock quantity</label><input id="s" type="number" name="stock" min="0" step="1" required value="${esc(p.stock)}" style="width:100%">
-<label for="i">Main image</label><input id="i" name="image_url" placeholder="Base64 data URL or /img/laptop.webp" value="${esc(p.image_url)}">
+<label for="i">Main image</label><input id="i" name="image_url" placeholder="https://..., Base64 data URL, or /img/laptop.webp" value="${esc(p.image_url)}">
 <input type="file" accept="image/*" aria-label="Upload main image" onchange="handleImageUpload(this,'i',false)">
 <p class="mut" style="margin:4px 0 0">Uploaded photos are stored as Base64 data in PostgreSQL. Max 1MB per photo.</p>
-<label for="ei">Additional images (one per line, optional)</label><textarea id="ei" name="extra_images" rows="4" placeholder="Base64 data URL or /img/laptop-2.webp">${esc((p.extra_images||[]).join('\n'))}</textarea>
+<label for="ei">Additional images (one per line, optional)</label><textarea id="ei" name="extra_images" rows="4" placeholder="https://..., Base64 data URL, or /img/laptop-2.webp">${esc((p.extra_images||[]).join('\n'))}</textarea>
 <input type="file" accept="image/*" multiple aria-label="Upload additional images" onchange="handleImageUpload(this,'ei',true)">
 <label for="st">Status</label><select id="st" name="status"><option value="active" ${p.status!='inactive'?'selected':''}>Active (visible in shop)</option><option value="inactive" ${p.status=='inactive'?'selected':''}>Inactive (hidden)</option></select>
 <div class="row"><button class="acc">Save</button><a class="btn ghost" href="/admin/products">Cancel</a></div></form>`);
@@ -571,7 +571,12 @@ const isImageData=u=>{
  const data=Buffer.from(match[2],'base64');
  return data.length>0&&data.toString('base64')===match[2]
 };
-const isImageRef=u=>(u.startsWith('/')&&!u.startsWith('//'))||isImageData(u);
+const isHttpImageUrl=u=>{
+ if(!/^https?:\/\//i.test(u))return false;
+ try{const url=new URL(u);return ['http:','https:'].includes(url.protocol)&&Boolean(url.hostname)}
+ catch{return false}
+};
+const isImageRef=u=>(u.startsWith('/')&&!u.startsWith('//'))||isImageData(u)||isHttpImageUrl(u);
 const imageTooBig=u=>{
  const match=IMAGE_DATA_RE.exec(String(u||''));
  return !!match&&Buffer.from(match[2],'base64').length>MAX_IMAGE_BYTES
@@ -599,9 +604,9 @@ function readProd(b){const p={name:String(b.name||'').trim(),description:String(
  if(!p.name||p.name.length>120)e.push('Name is required (max 120 characters)');if(p.description.length>2000)e.push('Description is too long');if(p.category.length>40)e.push('Category is too long');
  if(![0,1,2].includes(p.free_delivery_count))e.push('Free delivery tier must be 0, 1, or 2');
  if(!(p.price>=0)||p.price>1e6)e.push('Price must be 0 or more');if(!(p.purchase_price>=0)||p.purchase_price>1e6)e.push('Purchase price must be 0 or more');if(!Number.isInteger(p.stock)||p.stock<0)e.push('Stock must be a whole number, 0 or more');
- if(p.image_url&&!isImageRef(p.image_url))e.push('Main image must be a valid Base64 image or a path starting with /');
+ if(p.image_url&&!isImageRef(p.image_url))e.push('Main image must be a valid HTTP(S) URL, Base64 image, or path starting with /');
  if(p.image_url&&imageTooBig(p.image_url))e.push('Main image must be no larger than 1MB.');
- for(const u of p.extra_images){if(!isImageRef(u))e.push('Each additional image must be a valid Base64 image or a path starting with /');if(imageTooBig(u))e.push('Each image must be no larger than 1MB.')}
+ for(const u of p.extra_images){if(!isImageRef(u))e.push('Each additional image must be a valid HTTP(S) URL, Base64 image, or path starting with /');if(imageTooBig(u))e.push('Each image must be no larger than 1MB.')}
  return{p,e}}
 async function saveExtraImages(id,urls){await db.query('DELETE FROM product_images WHERE product_id=$1',[id]);
  for(let i=0;i<urls.length;i++)await db.query('INSERT INTO product_images(product_id,url,sort) VALUES($1,$2,$3)',[id,urls[i],i])}
