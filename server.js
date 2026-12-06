@@ -256,7 +256,7 @@ app.get('/',async(req,res,next)=>{try{const q=String(req.query.q||'').trim(),cat
  const maxRaw=String(req.query.max||'').trim(),max=maxRaw!==''?Number(maxRaw):NaN;
  const{rows:catRows}=await db.query("SELECT DISTINCT category FROM products WHERE status='active' ORDER BY category");
  const cats=catRows.map(r=>r.category);
- const where=["status='active'"],args=[];
+ const where=["status='active'","(image_url IS NULL OR (image_url LIKE '/%' AND image_url NOT LIKE '//%'))"],args=[];
  if(q){args.push('%'+q+'%','%'+q+'%');where.push(`(name ILIKE $${args.length-1} OR description ILIKE $${args.length})`)}
  if(cat){args.push(cat);where.push(`category=$${args.length}`)}
  if(Number.isFinite(max)&&max>=0){args.push(max);where.push(`price<=$${args.length}`)}
