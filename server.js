@@ -99,7 +99,7 @@ async function seedAdmin(){
  await db.query('INSERT INTO users(email,name,salt,hash,role) VALUES($1,$2,$3,$4,$5)',[email,'Admin',salt,pwHash(pass,salt),'admin']);
  console.log('Admin account ready:',email)}
 
-const STYLE_URL='/style.css?v=20261206-category-dropdown';
+const STYLE_URL='/style.css?v=20261206-admin-dashboard';
 const floatingCart=req=>`<a class="floating-cart" href="/cart" aria-label="Shopping cart, ${req.cartCount} items"><span class="floating-cart-label">Cart</span><span class="floating-cart-button"><svg width="29" height="29" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h2l2.2 11.1a2 2 0 0 0 2 1.6h8.9a2 2 0 0 0 1.9-1.4L22 8H6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="20" r="1.5" fill="currentColor"/><circle cx="18" cy="20" r="1.5" fill="currentColor"/></svg><span class="cart-count" aria-hidden="true">${req.cartCount}</span></span></a>`;
 const cartScript=`<script>
 const showCartMessage=message=>{
@@ -480,20 +480,13 @@ app.post('/logout',async(req,res,next)=>{try{const t=cookie(req,'sid');if(t)awai
 app.use('/admin',requireAdmin);
 app.get('/admin',(req,res)=>res.redirect('/admin/dashboard'));
 app.get('/admin/dashboard',async(req,res,next)=>{try{
- const{rows:orders}=await db.query('SELECT * FROM orders ORDER BY id DESC');
- const sales=r2(orders.filter(o=>['Paid','Completed'].includes(o.payment_status)).reduce((a,o)=>a+Number(o.total||0),0));
- const{totals:productTotals}=await reportProductSales('',[]);
- const cost=productTotals.cost;
- const profit=r2(sales-cost);
- const customers=new Set(orders.map(o=>o.email).filter(Boolean)).size;
+ const{rows:orders}=await db.query('SELECT id,customer_name,total,payment_status FROM orders ORDER BY id DESC');
  const{rows:low}=await db.query("SELECT id,name,stock FROM products WHERE status='active' AND stock<=5 ORDER BY stock");
  const pending=orders.filter(o=>o.payment_status==='Pending').slice(0,8);
  const{rows:invRows}=await db.query("SELECT COUNT(*)::int total_products,COALESCE(SUM(stock),0)::int total_units,COALESCE(SUM(price*stock),0) stock_value,COALESCE(SUM(purchase_price*stock),0) import_cost FROM products");
  const inv=invRows[0];
  res.send(apage(req,'Dashboard',`<h1>Admin panel</h1>
-<div class="grid"><div class="card"><div class="mut">Total selling (sales)</div><div class="price">${M(sales)}</div></div><div class="card"><div class="mut">Total purchasing (cost)</div><div class="price">${M(cost)}</div></div>
-<div class="card"><div class="mut">Profit</div><div class="price">${M(profit)}</div></div><div class="card"><div class="mut">Orders</div><div class="price">${orders.length}</div></div>
-<div class="card"><div class="mut">Customers</div><div class="price">${customers}</div></div><div class="card"><div class="mut">Low stock items</div><div class="price ${low.length?'bad':''}">${low.length}</div></div>
+<div class="grid dashboard-metrics"><div class="card"><div class="mut">Low stock items</div><div class="price ${low.length?'bad':''}">${low.length}</div></div>
 <div class="card"><div class="mut">Total Products</div><div class="price">${inv.total_products}</div></div><div class="card"><div class="mut">Total Units</div><div class="price">${inv.total_units}</div></div>
 <div class="card"><div class="mut">Total Stock Value</div><div class="price">${M(inv.stock_value)}</div></div><div class="card"><div class="mut">Total Import Cost</div><div class="price">${M(inv.import_cost)}</div></div></div>
 <h2>Orders to process</h2>${pending.length?`<div class="tw"><table><tr><th>Order ID</th><th>Customer</th><th>Total</th><th>Payment</th></tr>${pending.map(o=>`<tr><td><a href="/admin/orders/${o.id}">#${o.id}</a></td><td>${esc(o.customer_name)}</td><td>${M(o.total)}</td><td>${esc(o.payment_status||'Pending verification')}</td></tr>`).join('')}</table></div>`:'<p class="mut">Nothing waiting.</p>'}`))
