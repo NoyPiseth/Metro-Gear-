@@ -923,19 +923,19 @@ async function reportProductSales(rangeDateCondO,rangeParams,includePending=fals
   normalizedByOrder.get(item.order_id).push(item)
  }
  const sales=new Map();
- let paidCost=0;
+ const orderIdsWithSales=new Set();
  const productCategories=new Map();
  if(selectedCategories.length){
   const{rows:categoryRows}=await db.query('SELECT id,category FROM products');
   for(const product of categoryRows)productCategories.set(String(product.id),product.category)
  }
- const addItem=(item,paid)=>{
+ const addItem=(item,orderId)=>{
   const name=String(item.name??item.title??'').trim();
   const qty=Number(item.qty??item.quantity),price=Number(item.price);
   const rawCost=item.cost??item.purchase_price??item.current_purchase_price??0,cost=Number(rawCost);
   if(!name||!Number.isFinite(qty)||qty<=0||!Number.isFinite(price)||price<0||!Number.isFinite(cost)||cost<0)return;
-  if(paid)paidCost+=qty*cost;
   if(selectedCategories.length&&!(item.category_match??selectedCategories.includes(item.category)))return;
+  orderIdsWithSales.add(orderId);
   const productId=item.product_id??item.productId;
   const key=productId==null?'name:'+name.toLowerCase():'id:'+productId;
   const sale=sales.get(key)||{name,image_url:item.image_url||'',qty:0,revenue:0,cost:0};
@@ -946,15 +946,14 @@ async function reportProductSales(rangeDateCondO,rangeParams,includePending=fals
   sales.set(key,sale)
  };
  for(const order of orders){
-  const paid=['Paid','Completed'].includes(order.payment_status);
   const normalized=normalizedByOrder.get(order.id);
   if(normalized?.length){
-   normalized.forEach(item=>addItem(item,paid));
+   normalized.forEach(item=>addItem(item,order.id));
    continue
   }
   parseOrderItems(order.items).forEach(item=>{
    const productId=item.product_id??item.productId;
-   addItem({...item,category:productCategories.get(String(productId))??item.category},paid)
+   addItem({...item,category:productCategories.get(String(productId))??item.category},order.id)
   })
  }
  const rows=[...sales.values()].map(sale=>({
@@ -963,7 +962,7 @@ async function reportProductSales(rangeDateCondO,rangeParams,includePending=fals
  const totals=rows.reduce((a,p)=>({
   qty:a.qty+p.pqty,rev:a.rev+p.prev,cost:a.cost+p.pcost,profit:a.profit+p.pprofit
  }),{qty:0,rev:0,cost:0,profit:0});
- return{rows,totals,paidCost:r2(paidCost)}
+ return{rows,totals,orders:orderIdsWithSales.size}
 }
 
 app.get('/admin/reports',async(req,res,next)=>{try{
@@ -986,10 +985,9 @@ app.get('/admin/reports',async(req,res,next)=>{try{
  const rangeDateCond=isAll?'':`AND (created_at::timestamptz AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date`;
  const rangeDateCondO=isAll?'':`AND (o.created_at::timestamptz AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date`;
  const rangeParams=isAll?[]:[TZ,from,to];
- const{rows:rangeOrderRows}=await db.query(`SELECT COUNT(*) n FROM orders WHERE payment_status IN ('Paid','Completed') ${rangeDateCond}`,rangeParams);
- const{rows:perf,totals:perfTotals,paidCost}=await reportProductSales(rangeDateCondO,rangeParams,true,selectedCategories);
+ const{rows:perf,totals:perfTotals,orders:perfOrders}=await reportProductSales(rangeDateCondO,rangeParams,true,selectedCategories);
  const{rows:rangePendingRows}=await db.query(`SELECT COALESCE(SUM(total),0) total,COUNT(*) n FROM orders WHERE payment_status='Pending' ${rangeDateCond}`,rangeParams);
- const rangeRev=r2(perfTotals.rev),rangeCost=paidCost,rangeOrders=Number(rangeOrderRows[0].n);
+ const rangeRev=r2(perfTotals.rev),rangeCost=r2(perfTotals.cost),rangeOrders=perfOrders;
  const rangePendingTotal=r2(rangePendingRows[0].total),rangePendingOrders=Number(rangePendingRows[0].n);
  const otherConditions=[],otherParams=[];
  if(!isAll){otherParams.push(from,to);otherConditions.push('entry_date BETWEEN $1::date AND $2::date')}
