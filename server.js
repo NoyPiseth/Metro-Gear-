@@ -791,18 +791,21 @@ const reportsReturnQs=req=>reportQueryString({
  all:req.query.all=='1',
  from:validDate(req.query.from)?req.query.from:'',
  to:validDate(req.query.to)?req.query.to:'',
- categories:reportCategoryValues(req).filter(category=>category!=='all'),
+ categories:reportCategoryValues(req),
  brand:REPORT_BRANDS.includes(req.query.brand)?req.query.brand:''
 });
 const reportsScript=`<script>
 (()=>{
+ let requestSequence=0;
  async function renderReport(url,options={}){
-  const scrollX=window.scrollX,scrollY=window.scrollY,method=options.method||'GET';
+  const requestId=++requestSequence,scrollX=window.scrollX,scrollY=window.scrollY,method=options.method||'GET';
+  const dropdown=document.querySelector('[data-report-category-dropdown]'),dropdownOpen=Boolean(dropdown?.open),dropdownScroll=dropdown?.querySelector('.reports-category-menu')?.scrollTop||0;
   try{
    const headers={Accept:'text/html'};
    if(options.body)headers['Content-Type']='application/x-www-form-urlencoded;charset=UTF-8';
    const response=await fetch(url,{method,headers,body:options.body,credentials:'same-origin'});
    const html=await response.text(),parsed=new DOMParser().parseFromString(html,'text/html'),next=parsed.getElementById('reports-content');
+   if(requestId!==requestSequence)return false;
    if(!response.ok||!next){
     const details=(parsed.querySelector('main')?.textContent||parsed.body.textContent||'').trim();
     throw new Error(details.slice(0,240)||'Could not update the Reports page.')
@@ -810,6 +813,8 @@ const reportsScript=`<script>
    const current=document.getElementById('reports-content');
    if(!current)throw new Error('Reports content is no longer available.');
    current.replaceWith(next);
+   const nextDropdown=document.querySelector('[data-report-category-dropdown]');
+   if(nextDropdown&&dropdownOpen){nextDropdown.open=true;const menu=nextDropdown.querySelector('.reports-category-menu');if(menu)menu.scrollTop=dropdownScroll}
    const finalUrl=response.redirected?response.url:url;
    if(method==='GET'&&!options.popstate)history.pushState(null,'',finalUrl);
    else history.replaceState(null,'',finalUrl);
@@ -817,6 +822,7 @@ const reportsScript=`<script>
    if(options.successMessage)window.showAdminToast(options.successMessage);
    return true
   }catch(error){
+   if(requestId!==requestSequence)return false;
    if(options.restore)options.restore();
    window.showAdminToast(error instanceof Error?error.message:'Could not update the Reports page.',true);
    return false
@@ -847,17 +853,24 @@ const reportsScript=`<script>
  });
  document.addEventListener('change',event=>{
   const select=event.target;
-  if(!(select instanceof HTMLSelectElement))return;
-  if(select.id==='report-categories'){
-   const current=new Set(Array.from(select.selectedOptions).map(option=>option.value));
-   const previous=new Set(select._previousSelectedValues||Array.from(select.options).filter(option=>option.defaultSelected).map(option=>option.value));
-   const added=Array.from(current).find(value=>!previous.has(value));
-   if(added==='all')Array.from(select.options).forEach(option=>{option.selected=option.value==='all'});
-   else if(added){const all=select.querySelector('option[value="all"]');if(all)all.selected=false}
-   else if(!current.size){const all=select.querySelector('option[value="all"]');if(all)all.selected=true}
-   select._previousSelectedValues=Array.from(select.selectedOptions).map(option=>option.value)
+  if(select instanceof HTMLInputElement&&select.matches('[data-report-category]')){
+   const form=select.form,all=form?.querySelector('[data-report-all-categories]'),categories=Array.from(form?.querySelectorAll('[data-report-category-option]')||[]);
+   if(!form||!all)return;
+   if(select.matches('[data-report-all-categories]')){
+    categories.forEach(option=>{option.checked=!select.checked})
+   }else{
+    const checked=categories.filter(option=>option.checked).length;
+    if(checked===categories.length&&checked>0){all.checked=true;categories.forEach(option=>{option.checked=false})}
+    else all.checked=checked===0
+   }
+   const checked=categories.filter(option=>option.checked).length,summary=form.querySelector('[data-report-category-summary]');
+   if(summary)summary.textContent=all.checked||checked===categories.length?'Categories (All)':'Categories ('+checked+' selected)';
+   const url=new URL(form.action,location.href);
+   url.search=new URLSearchParams(new FormData(form)).toString();
+   renderReport(url.href);
+   return
   }
-  if(select.matches('[data-report-brand-filter]')){
+  if(select instanceof HTMLSelectElement&&select.matches('[data-report-brand-filter]')){
    const previous=select.dataset.savedBrand||'',url=new URL(location.href);
    if(select.value)url.searchParams.set('brand',select.value);else url.searchParams.delete('brand');
    renderReport(url.href,{restore:()=>{select.value=previous}})
@@ -973,7 +986,7 @@ app.get('/admin/reports',async(req,res,next)=>{try{
  const{rows:categoryRows}=await db.query("SELECT DISTINCT category FROM products WHERE category IS NOT NULL AND BTRIM(category)<>'' ORDER BY category");
  const availableCategories=categoryRows.map(row=>row.category);
  const requestedCategories=reportCategoryValues(req);
- const selectedCategories=requestedCategories.includes('all')?[]:availableCategories.filter(category=>requestedCategories.includes(category));
+ const selectedCategories=req.query.all_categories==='1'?[]:availableCategories.filter(category=>requestedCategories.includes(category));
  const selectedBrand=REPORT_BRANDS.includes(req.query.brand)?req.query.brand:'';
  const rangeDateCond=isAll?'':`AND (created_at::timestamptz AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date`;
  const rangeDateCondO=isAll?'':`AND (o.created_at::timestamptz AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date`;
@@ -998,7 +1011,8 @@ app.get('/admin/reports',async(req,res,next)=>{try{
  const rangeLabel=isAll?'All time':`${esc(from)} to ${esc(to)}`;
  const exportQs=reportQueryString({all:isAll,from,to,categories:selectedCategories,brand:selectedBrand});
  const filterHref=({all=false,from:filterFrom,to:filterTo})=>`?${reportQueryString({all,from:filterFrom,to:filterTo,categories:selectedCategories,brand:selectedBrand})}`;
- const categoryOptions=`<option value="all" ${selectedCategories.length?'':'selected'}>All categories</option>${availableCategories.map(category=>`<option value="${esc(category)}" ${selectedCategories.includes(category)?'selected':''}>${esc(category)}</option>`).join('')}`;
+ const categorySummary=selectedCategories.length===0||selectedCategories.length===availableCategories.length?'Categories (All)':`Categories (${selectedCategories.length} selected)`;
+ const categoryOptions=`<label class="reports-category-option"><input type="checkbox" name="all_categories" value="1" data-report-category data-report-all-categories ${selectedCategories.length?'':'checked'}>All Categories</label>${availableCategories.map(category=>`<label class="reports-category-option"><input type="checkbox" name="categories" value="${esc(category)}" data-report-category data-report-category-option ${selectedCategories.includes(category)?'checked':''}>${esc(category)}</label>`).join('')}`;
  const dateFilterBar=`<form method="get" action="/admin/reports" data-reports-filter-form class="row reports-filters no-print" style="margin-bottom:16px">
 ${isAll?'<input type="hidden" name="all" value="1">':''}${selectedBrand?`<input type="hidden" name="brand" value="${esc(selectedBrand)}">`:''}
 <a class="btn ghost reports-filter-link" href="${filterHref({from:todayStr,to:todayStr})}">Today</a>
@@ -1007,7 +1021,7 @@ ${isAll?'<input type="hidden" name="all" value="1">':''}${selectedBrand?`<input 
 <a class="btn ghost reports-filter-link" href="${filterHref({all:true})}">All Time</a>
 <label for="from" style="margin:0">From</label><input id="from" type="date" name="from" value="${esc(from)}" onclick="this.showPicker?.()" ondblclick="this.showPicker?.()">
 <label for="to" style="margin:0">To</label><input id="to" type="date" name="to" value="${esc(to)}" onclick="this.showPicker?.()" ondblclick="this.showPicker?.()">
-<label for="report-categories" style="margin:0">Categories</label><select id="report-categories" name="categories" multiple size="4" aria-label="Filter product sales by category">${categoryOptions}</select>
+<span class="reports-filter-label">Categories</span><details class="reports-category-dropdown" data-report-category-dropdown><summary data-report-category-summary>${categorySummary}</summary><div class="reports-category-menu" role="group" aria-label="Filter product sales by category">${categoryOptions}</div></details>
 <button>Apply</button>
 <a class="btn ghost" href="/admin/reports/export?${exportQs}">Export Excel (CSV)</a>
 <button type="button" onclick="window.print()">Export PDF</button>
@@ -1038,7 +1052,7 @@ app.get('/admin/reports/export',async(req,res,next)=>{try{
  const{rows:categoryRows}=await db.query("SELECT DISTINCT category FROM products WHERE category IS NOT NULL AND BTRIM(category)<>'' ORDER BY category");
  const availableCategories=categoryRows.map(row=>row.category);
  const requestedCategories=reportCategoryValues(req);
- const selectedCategories=requestedCategories.includes('all')?[]:availableCategories.filter(category=>requestedCategories.includes(category));
+ const selectedCategories=req.query.all_categories==='1'?[]:availableCategories.filter(category=>requestedCategories.includes(category));
  const TZ=process.env.SHOP_TZ||'Asia/Phnom_Penh';
  const rangeDateCondO=isAll?'':`AND (o.created_at::timestamptz AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date`;
  const rangeParams=isAll?[]:[TZ,from,to];
