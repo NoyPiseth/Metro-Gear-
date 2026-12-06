@@ -88,6 +88,7 @@ async function loadUser(req){const t=cookie(req,'sid');if(!t)return null;
  const{rows:uRows}=await db.query('SELECT email,name,role FROM users WHERE email=$1',[s.email]);
  return uRows[0]||null}
 const requireAdmin=(req,res,next)=>req.user?.role=='admin'?next():res.redirect('/login?msg='+encodeURIComponent('Admins only')+'&next=/admin/dashboard');
+const requireAdminApi=(req,res,next)=>req.user?.role=='admin'?next():res.status(403).json({error:'Admins only'});
 async function seedAdmin(){
  const{rows}=await db.query("SELECT 1 FROM users WHERE role='admin'");
  if(rows.length)return;
@@ -98,7 +99,7 @@ async function seedAdmin(){
  await db.query('INSERT INTO users(email,name,salt,hash,role) VALUES($1,$2,$3,$4,$5)',[email,'Admin',salt,pwHash(pass,salt),'admin']);
  console.log('Admin account ready:',email)}
 
-const STYLE_URL='/style.css?v=20261202-mobile-grid-category-sort';
+const STYLE_URL='/style.css?v=20261206-admin-reports';
 const floatingCart=req=>`<a class="floating-cart" href="/cart" aria-label="Shopping cart, ${req.cartCount} items"><span class="floating-cart-label">Cart</span><span class="floating-cart-button"><svg width="29" height="29" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h2l2.2 11.1a2 2 0 0 0 2 1.6h8.9a2 2 0 0 0 1.9-1.4L22 8H6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="20" r="1.5" fill="currentColor"/><circle cx="18" cy="20" r="1.5" fill="currentColor"/></svg><span class="cart-count" aria-hidden="true">${req.cartCount}</span></span></a>`;
 const cartScript=`<script>
 const showCartMessage=message=>{
@@ -233,10 +234,34 @@ const page=(req,title,body,head='')=>`<!doctype html><html lang="en"><head><meta
 <header><div class="wrap"><a class="brand" href="/" style="display:inline-flex;align-items:center;gap:10px"><img src="/img/Metro%20Gear.png" alt="${esc(SHOP)}" style="height:40px;width:auto;max-height:40px;object-fit:contain;border-radius:6px;display:inline-block;vertical-align:middle"><span>${esc(SHOP)}</span></a><nav><a href="/">Home</a>${req.user?(req.user.role=='admin'?`<a href="/admin/dashboard">Admin panel</a>`:`<a href="/my-orders">My Orders</a>`)+`<form method="post" action="/logout" style="margin:0"><button>Log out (${esc(req.user.name)})</button></form>`:`<a href="/login">Log in</a>`}</nav></div></header><main class="wrap">${flash(req)}${body}</main><footer class="wrap">&copy; ${esc(SHOP)}</footer>${cartScript}${floatingCart(req)}</body></html>`;
 const apage=(req,title,body)=>`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)} | Admin</title><link rel="stylesheet" href="${STYLE_URL}"></head><body>
 <header class="no-print"><div class="wrap"><a class="brand" href="/admin/dashboard"><img src="/img/Metro%20Gear.png" alt="${esc(SHOP)}" style="height:40px;width:auto;max-height:40px;object-fit:contain;border-radius:6px;display:inline-block;vertical-align:middle"> Admin</a><nav><a href="/admin/dashboard">Dashboard</a><a href="/admin/products">Products</a><a href="/admin/orders">Order history</a><a href="/admin/reports">Reports</a><a href="/" target="_blank" rel="noopener">View shop</a><form method="post" action="/logout" style="margin:0"><button>Log out</button></form></nav></div></header><main class="wrap">${flash(req)}${body}</main></body></html>`;
+const adminToastScript=`<script>
+window.showAdminToast=(message,isError=false)=>{
+ let toast=document.querySelector('.admin-toast');
+ if(!toast){toast=document.createElement('div');toast.className='admin-toast';toast.setAttribute('role','status');toast.setAttribute('aria-live','polite');document.body.appendChild(toast)}
+ toast.textContent=message;toast.classList.toggle('is-error',isError);toast.hidden=false;clearTimeout(toast.hideTimer);toast.hideTimer=setTimeout(()=>{toast.hidden=true},2800)
+};
+</script>`;
+const orderStatusScript=`<script>
+async function updateOrderStatus(select){
+ const previous=select.dataset.savedStatus,status=select.value;
+ select.disabled=true;
+ try{
+  const response=await fetch('/api/orders/'+encodeURIComponent(select.dataset.orderId)+'/status',{method:'PATCH',headers:{'Content-Type':'application/json',Accept:'application/json'},credentials:'same-origin',body:JSON.stringify({status})});
+  let result;
+  try{result=await response.json()}catch(error){throw new Error('Could not read the status response.')}
+  if(!response.ok)throw new Error(result.error||'Could not update order status.');
+  select.dataset.savedStatus=result.status;
+  window.showAdminToast('Order #'+select.dataset.orderId+' status updated to '+result.status)
+ }catch(error){
+  select.value=previous;
+  window.showAdminToast(error instanceof Error?error.message:'Could not update order status.',true)
+ }finally{select.disabled=false}
+}
+</script>`;
 
 const app=express();app.disable('x-powered-by');app.set('trust proxy',1);
 app.use((req,res,next)=>{res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin'});next()});
-app.use(express.static(path.join(__dirname,'public'),{maxAge:'1h'}));app.use(express.urlencoded({extended:false,limit:'15mb'}));
+app.use(express.static(path.join(__dirname,'public'),{maxAge:'1h'}));app.use(express.json({limit:'32kb'}));app.use(express.urlencoded({extended:false,limit:'15mb'}));
 app.use('/uploads',express.static(path.join(__dirname,'uploads'),{maxAge:'1h'}));
 app.use(async(req,res,next)=>{try{let c=cookie(req,'cid');if(!/^[a-f0-9]{32}$/.test(c||'')){c=crypto.randomBytes(16).toString('hex');setCookie(res,'cid',c,'SameSite=Lax; Max-Age=2592000')}
  req.cid=c;req.user=await loadUser(req);req.ck=req.user?'u:'+req.user.email:c;
@@ -645,8 +670,9 @@ app.post('/admin/products/:id',async(req,res,next)=>{try{
 }catch(e){next(e)}});
 app.get('/admin/orders',async(req,res,next)=>{try{
  const{rows:l}=await db.query('SELECT * FROM orders ORDER BY id DESC');
+ const statusOpts=['Pending','Paid','Completed','Cancelled'];
  res.send(apage(req,'Order history',`<h1>Order history</h1>
-<div class="tw"><table><tr><th>Order ID</th><th>Customer Name</th><th>Phone Number</th><th>Total Amount</th><th>Status</th><th>Order Date</th><th>Action</th></tr>${l.map(o=>`<tr><td>#${o.id}</td><td>${esc(o.customer_name)}</td><td>${esc(o.phone)}</td><td>${M(o.total)}</td><td>${esc(o.payment_status||'Pending verification')}</td><td>${fmt(o.created_at)}</td><td><div class="row" style="margin:0"><a class="btn ghost" href="/admin/orders/${o.id}">View Order Details</a><a class="btn ghost" href="/admin/orders/${o.id}/invoice" target="_blank">Invoice</a><form method="post" action="/admin/orders/${o.id}/delete" onsubmit="return confirm('Delete order #${o.id}? This cannot be undone.')" style="margin:0"><button class="del">Delete</button></form></div></td></tr>`).join('')||'<tr><td colspan="7">No orders yet.</td></tr>'}</table></div>`))
+<div class="tw"><table><tr><th>Order ID</th><th>Customer Name</th><th>Phone Number</th><th>Total Amount</th><th>Status</th><th>Order Date</th><th>Action</th></tr>${l.map(o=>{const status=statusOpts.includes(o.payment_status)?o.payment_status:'Pending';return`<tr><td>#${o.id}</td><td>${esc(o.customer_name)}</td><td>${esc(o.phone)}</td><td>${M(o.total)}</td><td><select class="order-status" data-order-id="${o.id}" data-saved-status="${status}" aria-label="Payment status for order ${o.id}" onchange="updateOrderStatus(this)">${statusOpts.map(option=>`<option value="${option}" ${status===option?'selected':''}>${option}</option>`).join('')}</select><span class="order-status-message" data-status-message role="status" aria-live="polite"></span></td><td>${fmt(o.created_at)}</td><td><div class="row" style="margin:0"><a class="btn ghost" href="/admin/orders/${o.id}">View Order Details</a><a class="btn ghost" href="/admin/orders/${o.id}/invoice" target="_blank">Invoice</a><form method="post" action="/admin/orders/${o.id}/delete" onsubmit="return confirm('Delete order #${o.id}? This cannot be undone.')" style="margin:0"><button class="del">Delete</button></form></div></td></tr>`}).join('')||'<tr><td colspan="7">No orders yet.</td></tr>'}</table></div>${adminToastScript}${orderStatusScript}`))
 }catch(e){next(e)}});
 app.get('/admin/orders/:id',async(req,res,next)=>{try{
  const{rows:oRows}=await db.query('SELECT * FROM orders WHERE id=$1',[int(req.params.id)]);
@@ -657,16 +683,13 @@ app.get('/admin/orders/:id',async(req,res,next)=>{try{
 <form method="post" action="/admin/orders/${o.id}/status" class="row"><label for="ps" style="margin:0">Payment status</label><select id="ps" name="payment_status">${statusOpts.map(s=>`<option value="${s}" ${(o.payment_status||'Pending')==s?'selected':''}>${s}</option>`).join('')}</select><button>Update</button></form></div>
 <div class="card"><h2 style="margin-top:0">Purchased items</h2><div class="tw"><table><tr><th>Item</th><th>Qty</th><th>Unit</th><th>Subtotal</th></tr>${it.map(i=>`<tr><td>${esc(i.name)}</td><td>${i.qty}</td><td>${M(i.price)}</td><td>${M(i.price*i.qty)}</td></tr>`).join('')}<tr><th colspan="3">Items subtotal</th><th>${M(sum(it))}</th></tr><tr><th colspan="3">Delivery</th><th>${Number(o.delivery_fee||0)?M(o.delivery_fee):'Free'}</th></tr><tr><th colspan="3">Total</th><th>${M(o.total)}</th></tr></table></div></div></div>`))
 }catch(e){next(e)}});
-app.post('/admin/orders/:id/status',async(req,res,next)=>{try{
- const id=int(req.params.id);
- const allowed=['Pending','Paid','Completed','Cancelled'];
- if(!allowed.includes(req.body.payment_status))return res.status(400).send('Invalid payment status');
- const status=req.body.payment_status;
+const orderPaymentStatuses=['Pending','Paid','Completed','Cancelled'];
+async function updateOrderPaymentStatus(id,status){
  const client=await db.connect();
  try{
   await client.query('BEGIN');
   const{rows:oRows}=await client.query('SELECT payment_status FROM orders WHERE id=$1 FOR UPDATE',[id]);
-  if(!oRows.length){await client.query('ROLLBACK');return notFound(req,res)}
+  if(!oRows.length){await client.query('ROLLBACK');return false}
   const previous=oRows[0].payment_status||'Pending';
   if(previous!=='Cancelled'&&status==='Cancelled'){
    await client.query(`UPDATE products p SET stock=p.stock+i.qty FROM
@@ -681,13 +704,31 @@ app.post('/admin/orders/:id/status',async(req,res,next)=>{try{
   }
   await client.query('UPDATE orders SET payment_status=$1 WHERE id=$2',[status,id]);
   await client.query('COMMIT');
-  res.redirect('/admin/orders/'+id+'?msg='+encodeURIComponent('Status updated'))
+  return true
  }catch(e){
-  try{await client.query('ROLLBACK')}catch(rollbackError){return next(rollbackError)}
-  if(e.status===409)return res.status(409).send(esc(e.message));
-  next(e)
+  try{await client.query('ROLLBACK')}catch(rollbackError){throw rollbackError}
+  throw e
  }finally{client.release()}
-}catch(e){next(e)}});
+}
+app.post('/admin/orders/:id/status',async(req,res,next)=>{try{
+ const id=int(req.params.id),status=req.body.payment_status;
+ if(!orderPaymentStatuses.includes(status))return res.status(400).send('Invalid payment status');
+ if(!await updateOrderPaymentStatus(id,status))return notFound(req,res);
+ res.redirect('/admin/orders/'+id+'?msg='+encodeURIComponent('Status updated'))
+}catch(e){
+ if(e.status===409)return res.status(409).send(esc(e.message));
+ next(e)
+}});
+app.patch('/api/orders/:id/status',requireAdminApi,async(req,res,next)=>{try{
+ const rawId=String(req.params.id),id=Number(rawId),status=req.body?.status;
+ if(!/^[1-9]\d*$/.test(rawId)||!Number.isSafeInteger(id))return res.status(400).json({error:'Invalid order ID.'});
+ if(!orderPaymentStatuses.includes(status))return res.status(400).json({error:'Invalid payment status.'});
+ if(!await updateOrderPaymentStatus(id,status))return res.status(404).json({error:'Order not found.'});
+ res.json({id,status})
+}catch(e){
+ if(e.status===409)return res.status(409).json({error:e.message});
+ next(e)
+}});
 app.post('/admin/orders/:id/delete',async(req,res,next)=>{try{
  const id=int(req.params.id);
  const client=await db.connect();
@@ -733,23 +774,104 @@ app.get('/admin/orders/:id/invoice',async(req,res,next)=>{try{
  res.send(invoicePage(o,it))
 }catch(e){next(e)}});
 
+const REPORT_BRANDS=['Metro Gear','Vera Case'];
 const reportCategoryValues=req=>{
  const value=req.query.categories,values=Array.isArray(value)?value:[value];
  return [...new Set(values.filter(v=>typeof v==='string'&&v.trim()).map(v=>v.trim()))]
 };
-const reportQueryString=({all=false,from,to,categories=[]})=>{
+const reportQueryString=({all=false,from,to,categories=[],brand=''})=>{
  const params=new URLSearchParams();
  if(all)params.set('all','1');
  else if(from&&to){params.set('from',from);params.set('to',to)}
  categories.forEach(category=>params.append('categories',category));
+ if(REPORT_BRANDS.includes(brand))params.set('brand',brand);
  return params.toString()
 };
 const reportsReturnQs=req=>reportQueryString({
  all:req.query.all=='1',
  from:validDate(req.query.from)?req.query.from:'',
  to:validDate(req.query.to)?req.query.to:'',
- categories:reportCategoryValues(req).filter(category=>category!=='all')
+ categories:reportCategoryValues(req).filter(category=>category!=='all'),
+ brand:REPORT_BRANDS.includes(req.query.brand)?req.query.brand:''
 });
+const reportsScript=`<script>
+(()=>{
+ async function renderReport(url,options={}){
+  const scrollX=window.scrollX,scrollY=window.scrollY,method=options.method||'GET';
+  try{
+   const headers={Accept:'text/html'};
+   if(options.body)headers['Content-Type']='application/x-www-form-urlencoded;charset=UTF-8';
+   const response=await fetch(url,{method,headers,body:options.body,credentials:'same-origin'});
+   const html=await response.text(),parsed=new DOMParser().parseFromString(html,'text/html'),next=parsed.getElementById('reports-content');
+   if(!response.ok||!next){
+    const details=(parsed.querySelector('main')?.textContent||parsed.body.textContent||'').trim();
+    throw new Error(details.slice(0,240)||'Could not update the Reports page.')
+   }
+   const current=document.getElementById('reports-content');
+   if(!current)throw new Error('Reports content is no longer available.');
+   current.replaceWith(next);
+   const finalUrl=response.redirected?response.url:url;
+   if(method==='GET'&&!options.popstate)history.pushState(null,'',finalUrl);
+   else history.replaceState(null,'',finalUrl);
+   requestAnimationFrame(()=>window.scrollTo(scrollX,scrollY));
+   if(options.successMessage)window.showAdminToast(options.successMessage);
+   return true
+  }catch(error){
+   if(options.restore)options.restore();
+   window.showAdminToast(error instanceof Error?error.message:'Could not update the Reports page.',true);
+   return false
+  }
+ }
+ document.addEventListener('submit',event=>{
+  const form=event.target;
+  if(!(form instanceof HTMLFormElement))return;
+  if(form.matches('[data-reports-filter-form]')){
+   event.preventDefault();
+   const url=new URL(form.action,location.href);
+   url.search=new URLSearchParams(new FormData(form)).toString();
+   renderReport(url.href);
+   return
+  }
+  const operation=form.dataset.reportMutation;
+  if(!operation)return;
+  event.preventDefault();
+  if(operation==='delete'&&!window.confirm('Delete this entry?'))return;
+  const body=new URLSearchParams(new FormData(form));
+  renderReport(form.action,{method:'POST',body,successMessage:operation==='add'?'Entry added.':'Entry deleted.'})
+ });
+ document.addEventListener('click',event=>{
+  const link=event.target instanceof Element?event.target.closest('a.reports-filter-link'):null;
+  if(!link)return;
+  event.preventDefault();
+  renderReport(link.href)
+ });
+ document.addEventListener('change',event=>{
+  const select=event.target;
+  if(!(select instanceof HTMLSelectElement))return;
+  if(select.id==='report-categories'){
+   const current=new Set(Array.from(select.selectedOptions).map(option=>option.value));
+   const previous=new Set(select._previousSelectedValues||Array.from(select.options).filter(option=>option.defaultSelected).map(option=>option.value));
+   const added=Array.from(current).find(value=>!previous.has(value));
+   if(added==='all')Array.from(select.options).forEach(option=>{option.selected=option.value==='all'});
+   else if(added){const all=select.querySelector('option[value="all"]');if(all)all.selected=false}
+   else if(!current.size){const all=select.querySelector('option[value="all"]');if(all)all.selected=true}
+   select._previousSelectedValues=Array.from(select.selectedOptions).map(option=>option.value)
+  }
+  if(select.matches('[data-report-brand-filter]')){
+   const previous=select.dataset.savedBrand||'',url=new URL(location.href);
+   if(select.value)url.searchParams.set('brand',select.value);else url.searchParams.delete('brand');
+   renderReport(url.href,{restore:()=>{select.value=previous}})
+  }
+ });
+ document.addEventListener('input',event=>{
+  if(event.target instanceof HTMLInputElement&&event.target.type==='date'){
+   const all=event.target.form?.querySelector('input[name="all"]');
+   if(all)all.remove()
+  }
+ });
+ window.addEventListener('popstate',()=>renderReport(location.href,{popstate:true}))
+})();
+</script>`;
 app.post('/admin/reports/other',async(req,res,next)=>{try{
  const description=String(req.body.description||'').trim(),brand=String(req.body.brand||''),amountValue=String(req.body.amount??'').trim(),amount=amountValue===''?NaN:Number(amountValue),entryDate=String(req.body.entry_date||'').trim();
  if(!description||description.length>120||!['Metro Gear','Vera Case'].includes(brand)||!Number.isFinite(amount)||Math.abs(amount)>=100000000||entryDate&&!validDate(entryDate))return res.status(400).send('Invalid brand, description, amount, or date');
@@ -852,56 +974,60 @@ app.get('/admin/reports',async(req,res,next)=>{try{
  const availableCategories=categoryRows.map(row=>row.category);
  const requestedCategories=reportCategoryValues(req);
  const selectedCategories=requestedCategories.includes('all')?[]:availableCategories.filter(category=>requestedCategories.includes(category));
+ const selectedBrand=REPORT_BRANDS.includes(req.query.brand)?req.query.brand:'';
  const rangeDateCond=isAll?'':`AND (created_at::timestamptz AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date`;
  const rangeDateCondO=isAll?'':`AND (o.created_at::timestamptz AT TIME ZONE $1)::date BETWEEN $2::date AND $3::date`;
  const rangeParams=isAll?[]:[TZ,from,to];
- const{rows:rangeRevRows}=await db.query(`SELECT COALESCE(SUM(total),0) rev,COUNT(*) n FROM orders WHERE payment_status IN ('Paid','Completed') ${rangeDateCond}`,rangeParams);
+ const{rows:rangeOrderRows}=await db.query(`SELECT COUNT(*) n FROM orders WHERE payment_status IN ('Paid','Completed') ${rangeDateCond}`,rangeParams);
  const{rows:perf,totals:perfTotals,paidCost}=await reportProductSales(rangeDateCondO,rangeParams,true,selectedCategories);
  const{rows:rangePendingRows}=await db.query(`SELECT COALESCE(SUM(total),0) total,COUNT(*) n FROM orders WHERE payment_status='Pending' ${rangeDateCond}`,rangeParams);
- const rangeRev=r2(rangeRevRows[0].rev),rangeCost=paidCost,rangeProfit=r2(rangeRev-rangeCost),rangeOrders=Number(rangeRevRows[0].n);
+ const rangeRev=r2(perfTotals.rev),rangeCost=paidCost,rangeOrders=Number(rangeOrderRows[0].n);
  const rangePendingTotal=r2(rangePendingRows[0].total),rangePendingOrders=Number(rangePendingRows[0].n);
- const otherDateCond=isAll?'':`WHERE entry_date BETWEEN $1::date AND $2::date`;
- const otherParams=isAll?[]:[from,to];
+ const otherConditions=[],otherParams=[];
+ if(!isAll){otherParams.push(from,to);otherConditions.push('entry_date BETWEEN $1::date AND $2::date')}
+ if(selectedBrand){otherParams.push(selectedBrand);otherConditions.push(`brand=$${otherParams.length}`)}
+ const otherWhere=otherConditions.length?'WHERE '+otherConditions.join(' AND '):'';
  const[{rows:otherEntries},{rows:otherTotals}]=await Promise.all([
-  db.query(`SELECT * FROM report_other_entries ${otherDateCond} ORDER BY entry_date DESC,id DESC`,otherParams),
-  db.query(`SELECT COALESCE(SUM(amount),0) total FROM report_other_entries ${otherDateCond}`,otherParams)
+  db.query(`SELECT * FROM report_other_entries ${otherWhere} ORDER BY entry_date DESC,id DESC`,otherParams),
+  db.query(`SELECT COALESCE(SUM(amount),0) total FROM report_other_entries ${otherWhere}`,otherParams)
  ]);
  const dateOnly=d=>d instanceof Date?d.toISOString().slice(0,10):String(d).slice(0,10);
  const otherTotal=r2(otherTotals[0].total);
  const signedAmount=n=>Number(n)<0?'-'+M(Math.abs(Number(n))):M(n);
  const netProfit=r2(rangeRev-rangeCost+otherTotal);
  const rangeLabel=isAll?'All time':`${esc(from)} to ${esc(to)}`;
- const exportQs=reportQueryString({all:isAll,from,to,categories:selectedCategories});
- const filterHref=({all=false,from:filterFrom,to:filterTo})=>`?${reportQueryString({all,from:filterFrom,to:filterTo,categories:selectedCategories})}`;
+ const exportQs=reportQueryString({all:isAll,from,to,categories:selectedCategories,brand:selectedBrand});
+ const filterHref=({all=false,from:filterFrom,to:filterTo})=>`?${reportQueryString({all,from:filterFrom,to:filterTo,categories:selectedCategories,brand:selectedBrand})}`;
  const categoryOptions=`<option value="all" ${selectedCategories.length?'':'selected'}>All categories</option>${availableCategories.map(category=>`<option value="${esc(category)}" ${selectedCategories.includes(category)?'selected':''}>${esc(category)}</option>`).join('')}`;
- const dateFilterBar=`<form method="get" class="row reports-filters no-print" style="margin-bottom:16px">
-<a class="btn ghost" href="${filterHref({from:todayStr,to:todayStr})}">Today</a>
-<a class="btn ghost" href="${filterHref({from:weekFrom,to:todayStr})}">This Week</a>
-<a class="btn ghost" href="${filterHref({from:monthFromDay,to:todayStr})}">This Month</a>
-<a class="btn ghost" href="${filterHref({all:true})}">All Time</a>
+ const dateFilterBar=`<form method="get" action="/admin/reports" data-reports-filter-form class="row reports-filters no-print" style="margin-bottom:16px">
+${isAll?'<input type="hidden" name="all" value="1">':''}${selectedBrand?`<input type="hidden" name="brand" value="${esc(selectedBrand)}">`:''}
+<a class="btn ghost reports-filter-link" href="${filterHref({from:todayStr,to:todayStr})}">Today</a>
+<a class="btn ghost reports-filter-link" href="${filterHref({from:weekFrom,to:todayStr})}">This Week</a>
+<a class="btn ghost reports-filter-link" href="${filterHref({from:monthFromDay,to:todayStr})}">This Month</a>
+<a class="btn ghost reports-filter-link" href="${filterHref({all:true})}">All Time</a>
 <label for="from" style="margin:0">From</label><input id="from" type="date" name="from" value="${esc(from)}" onclick="this.showPicker?.()" ondblclick="this.showPicker?.()">
 <label for="to" style="margin:0">To</label><input id="to" type="date" name="to" value="${esc(to)}" onclick="this.showPicker?.()" ondblclick="this.showPicker?.()">
-<label for="report-categories" style="margin:0">Categories</label><select id="report-categories" name="categories" multiple size="3" aria-label="Filter product sales by category">${categoryOptions}</select>
+<label for="report-categories" style="margin:0">Categories</label><select id="report-categories" name="categories" multiple size="4" aria-label="Filter product sales by category">${categoryOptions}</select>
 <button>Apply</button>
 <a class="btn ghost" href="/admin/reports/export?${exportQs}">Export Excel (CSV)</a>
 <button type="button" onclick="window.print()">Export PDF</button>
-</form><script>(()=>{const select=document.getElementById('report-categories');if(!select)return;let previous=new Set(Array.from(select.selectedOptions).map(option=>option.value));select.addEventListener('change',()=>{const current=new Set(Array.from(select.selectedOptions).map(option=>option.value));const added=Array.from(current).find(value=>!previous.has(value));if(added==='all'){Array.from(select.options).forEach(option=>{option.selected=option.value==='all'})}else if(added){const all=select.querySelector('option[value="all"]');if(all)all.selected=false}else if(!current.size){const all=select.querySelector('option[value="all"]');if(all)all.selected=true}previous=new Set(Array.from(select.selectedOptions).map(option=>option.value))})})();</script>`;
- res.send(apage(req,'Reports',`<h1>Reports</h1>
+</form>`;
+ res.send(apage(req,'Reports',`<div id="reports-content"><h1>Reports</h1>
 ${dateFilterBar}
 <h2>${rangeLabel}</h2>
 <div class="grid"><div class="card"><div class="mut">Revenue</div><div class="price">${M(rangeRev)}</div></div><div class="card"><div class="mut">Cost</div><div class="price">${M(rangeCost)}</div></div><div class="card"><div class="mut">Other</div><div class="price ${otherTotal<0?'bad':otherTotal>0?'ok':''}">${signedAmount(otherTotal)}</div></div><div class="card"><div class="mut">Profit</div><div class="price">${M(netProfit)}</div></div><div class="card"><div class="mut">Orders</div><div class="price">${rangeOrders}</div></div><div class="card"><div class="mut">Pending (Telegram)</div><div class="price">${rangePendingOrders} / ${M(rangePendingTotal)}</div></div></div>
 <h2 style="margin-top:28px">Product Sales Breakdown</h2>
 ${perf.length?`<div class="tw"><table><tr><th>Product Name</th><th>Units Sold</th><th>Revenue</th><th>Cost</th><th>Profit</th></tr>${perf.map(p=>`<tr><td>${p.image_url?`<img src="${esc(p.image_url)}" style="width:36px;height:36px;object-fit:cover;border-radius:6px;vertical-align:middle;margin-right:8px">`:`<span style="display:inline-block;width:36px;height:36px;border-radius:6px;vertical-align:middle;margin-right:8px;background:#eee"></span>`}${esc(p.name)}</td><td>${p.pqty}</td><td>${M(p.prev)}</td><td>${M(p.pcost)}</td><td>${M(p.pprofit)}</td></tr>`).join('')}<tfoot><tr style="font-weight:700"><td>Total</td><td>${perfTotals.qty}</td><td>${M(perfTotals.rev)}</td><td>${M(perfTotals.cost)}</td><td>${M(perfTotals.profit)}</td></tr></tfoot></table></div>`:'<p class="mut">No product sales recorded in this period.</p>'}
 <h2 style="margin-top:28px">Other</h2>
-<form method="post" action="/admin/reports/other?${exportQs}" class="row no-print">
+<form method="post" action="/admin/reports/other?${exportQs}" data-report-mutation="add" class="row no-print">
 <label for="ob" style="margin:0">Brand</label><select id="ob" name="brand" required><option value="" selected disabled>Select a brand</option><option>Metro Gear</option><option>Vera Case</option></select>
 <label for="od" style="margin:0">Description</label><input id="od" name="description" required maxlength="120" placeholder="e.g., FB Boost, refund">
 <label for="oa" style="margin:0">Amount</label><input id="oa" type="number" name="amount" step="0.01" min="-99999999.99" max="99999999.99" required style="width:140px">
 <label for="oe" style="margin:0">Date</label><input id="oe" type="date" name="entry_date" value="${esc(todayStr)}" onclick="this.showPicker?.()" ondblclick="this.showPicker?.()">
 <button>Add Entry</button>
 </form>
-${otherEntries.length?`<div class="tw"><table><tr><th>Date</th><th>Brand</th><th>Description</th><th>Amount</th><th></th></tr>${otherEntries.map(entry=>`<tr><td>${esc(dateOnly(entry.entry_date))}</td><td>${esc(entry.brand)}</td><td>${esc(entry.description)}</td><td class="${Number(entry.amount)<0?'bad':Number(entry.amount)>0?'ok':''}">${signedAmount(entry.amount)}</td><td><form method="post" action="/admin/reports/other/${entry.id}/delete?${exportQs}" class="no-print" onsubmit="return confirm('Delete this entry?')" style="margin:0"><button class="del">Delete</button></form></td></tr>`).join('')}<tfoot><tr style="font-weight:700"><td colspan="3">Net Total</td><td class="${otherTotal<0?'bad':otherTotal>0?'ok':''}">${signedAmount(otherTotal)}</td><td></td></tr></tfoot></table></div>`:'<p class="mut">No entries recorded in this period.</p>'}
-`))
+<div class="row no-print" style="margin:12px 0"><label for="other-brand-filter" style="margin:0">Filter by Brand</label><select id="other-brand-filter" data-report-brand-filter data-saved-brand="${esc(selectedBrand)}" style="width:auto;min-width:180px"><option value="" ${selectedBrand?'':'selected'}>All Brands</option>${REPORT_BRANDS.map(brand=>`<option value="${esc(brand)}" ${selectedBrand===brand?'selected':''}>${esc(brand)}</option>`).join('')}</select></div>
+<div class="tw"><table><tr><th>Date</th><th>Brand</th><th>Description</th><th>Amount</th><th></th></tr>${otherEntries.length?otherEntries.map(entry=>`<tr><td>${esc(dateOnly(entry.entry_date))}</td><td>${esc(entry.brand)}</td><td>${esc(entry.description)}</td><td class="${Number(entry.amount)<0?'bad':Number(entry.amount)>0?'ok':''}">${signedAmount(entry.amount)}</td><td><form method="post" action="/admin/reports/other/${entry.id}/delete?${exportQs}" data-report-mutation="delete" class="no-print" style="margin:0"><button class="del">Delete</button></form></td></tr>`).join(''):'<tr><td colspan="5" class="mut">No entries recorded for this period and brand.</td></tr>'}<tfoot><tr style="font-weight:700"><td colspan="3">Net Total</td><td class="${otherTotal<0?'bad':otherTotal>0?'ok':''}">${signedAmount(otherTotal)}</td><td></td></tr></tfoot></table></div></div>${adminToastScript}${reportsScript}`))
 }catch(e){next(e)}});
 
 app.get('/admin/reports/export',async(req,res,next)=>{try{

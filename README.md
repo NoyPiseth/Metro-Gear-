@@ -14,10 +14,10 @@ Express (Node.js) + PostgreSQL. Every page is rendered to HTML ON THE SERVER and
 | Order confirmation: success message, Order ID, customer details, total | `/order/confirmation/:token` |
 | Admin product list: ID, Name, Price, Stock, Status + Add / Edit / Delete | `/admin/products` |
 | Admin product form: name, description, price, stock, image URL, status | `/admin/products/new`, `/admin/products/:id/edit` |
-| Admin order history: Order ID, Customer, Phone, Total, Date + View Order Details | `/admin/orders`, `/admin/orders/:id` |
-| Admin reports: date range and multi-category product breakdown; signed, brand-specific other entries | `/admin/reports` |
+| Admin order history: inline payment-status updates + order details | `/admin/orders`, `/admin/orders/:id` |
+| Admin reports: date range, multi-category product breakdown, brand-filtered signed entries | `/admin/reports` |
 
-The reports page stores signed entries in `report_other_entries`: expenses are negative and income/refunds are positive. On first startup, `migrations/001-report-other-entries.sql` migrates existing `expenses` rows to negative Metro Gear entries so their prior profit impact is preserved. The category filter applies to the Product Sales Breakdown only.
+The order-history status dropdown uses `PATCH /api/orders/:id/status`; it shares the order-detail status transaction and inventory-restoration behavior. Reports filters and signed-entry add/delete actions update without a page reload. Entries in `report_other_entries` are signed (expenses negative, income/refunds positive) and filterable by brand. On first startup, `migrations/001-report-other-entries.sql` migrates existing `expenses` rows to negative Metro Gear entries so their prior profit impact is preserved. Category selection applies to the Product Sales Breakdown; its product-item revenue total drives the Revenue KPI and excludes order-level delivery fees.
 
 ## Admin login
 URL: `/admin/login`   Username: `admin`   Password: `admin123` (default; set your own with ADMIN_PASSWORD before submitting)
