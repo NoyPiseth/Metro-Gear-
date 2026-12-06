@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS expenses(id SERIAL PRIMARY KEY,title TEXT NOT NULL,am
   const seed=[['Laptop Pro 15','Fast 15-inch laptop with 16GB RAM, 512GB SSD and a sharp Retina display. Great for study, work and design.',999,5,'laptop','Electronics',780],['Wireless Earbuds','Noise-cancelling earbuds with a charging case that has a touch display. Up to 20 hours of battery in total.',45,30,'earbuds','Electronics',28],['Phone Case','Shock-proof silicone case with sparkly 3D flower decoration. Fits most modern phones.',9.5,100,'case','Accessories',4],['Cotton T-Shirt','Soft 180gsm classic cotton T-shirt. Comfortable for every day, available in five colours.',14,40,'tshirt','Clothing',7],['Running Shoes','Lightweight running shoes with a cushioned sole and a grippy outsole for roads and trails.',65,12,'shoes','Clothing',38],['Kampot Pepper 100g','Famous Cambodian fermented Kampot black pepper, vacuum packed to keep it fresh. 100g.',6,60,'pepper','Food',3],['Coffee Beans 500g','Medium roast whole coffee beans, locally grown and small-batch roasted. 500g.',18,3,'coffee','Food',11],['Backpack','Water-resistant travel backpack with a laptop sleeve and many compartments for your essentials.',32,20,'backpack','Accessories',19]];
   for(const p of seed)await db.query('INSERT INTO products(name,description,price,stock,image_url,category,purchase_price) VALUES($1,$2,$3,$4,$5,$6,$7)',[p[0],p[1],p[2],p[3],'/img/'+p[4]+'.webp',p[5],p[6]]);
  }
+  await migrateLegacyImageRefs();
 }
 /* ---------- helpers ---------- */
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),M=n=>'$'+Number(n).toFixed(2),r2=n=>Math.round(n*100)/100;
@@ -520,14 +521,13 @@ async function compressImageUnderMax(file){
   throw new Error('Could not compress this image below 1MB.')
  }finally{bitmap.close()}
 }
-function imageBlobToDataUrl(blob){return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob)})}
 async function handleImageUpload(input,targetId,multiple){
  const target=document.getElementById(targetId);
  imageUploadsPending++;
  try{
   for(const file of Array.from(input.files||[])){
-   const dataUrl=await imageBlobToDataUrl(await compressImageUnderMax(file));
-   const response=await fetch('/admin/products/upload-image',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({data_url:dataUrl})});
+   const blob=await compressImageUnderMax(file);
+   const response=await fetch('/admin/products/upload-image',{method:'POST',headers:{'Content-Type':blob.type},body:blob});
    const result=await response.json();
    if(!response.ok)throw new Error(result.error||'Unable to upload this image.');
    target.value=multiple?(target.value?target.value+'\\n':'')+result.image_url:result.image_url
@@ -552,21 +552,50 @@ const pform=(req,p,action,title,errs=[])=>apage(req,title,`${productImageUploadS
 const MAX_IMAGE_BYTES=1024*1024;
 const IMAGE_DATA_RE=/^data:image\/(jpeg|png|gif|webp);base64,([A-Za-z0-9+/]+={0,2})$/i;
 const UPLOAD_DIR=path.join(__dirname,'public','uploads');
-const isImageRef=u=>/^https?:\/\//i.test(u)||/^\//.test(u)||IMAGE_DATA_RE.test(u);
-const imageTooBig=u=>{if(!/^data:/i.test(u))return false;const comma=u.indexOf(',');return comma<0||Buffer.from(u.slice(comma+1),'base64').length>MAX_IMAGE_BYTES};
-async function saveUploadedImage(dataUrl){
- const match=IMAGE_DATA_RE.exec(String(dataUrl||''));
- if(!match)throw Object.assign(new Error('Upload must be a supported image.'),{status:400});
- const data=Buffer.from(match[2],'base64'),extension=match[1].toLowerCase()==='jpeg'?'jpg':match[1].toLowerCase();
- if(!data.length||data.length>MAX_IMAGE_BYTES||data.toString('base64')!==match[2])throw Object.assign(new Error('Image must be no larger than 1MB.'),{status:400});
+const IMAGE_TYPES={'image/jpeg':'jpg','image/png':'png','image/gif':'gif','image/webp':'webp'};
+const isImageRef=u=>/^https?:\/\//i.test(u)||/^\//.test(u);
+async function saveImageFile(data,extension){
  const filename=crypto.randomBytes(16).toString('hex')+'.'+extension;
  await fs.promises.mkdir(UPLOAD_DIR,{recursive:true});
  await fs.promises.writeFile(path.join(UPLOAD_DIR,filename),data,{flag:'wx'});
  return'/uploads/'+filename
 }
-const persistImageRef=imageUrl=>IMAGE_DATA_RE.test(imageUrl)?saveUploadedImage(imageUrl):Promise.resolve(imageUrl);
-app.post('/admin/products/upload-image',async(req,res,next)=>{try{
- const imageUrl=await saveUploadedImage(req.body.data_url);
+async function saveUploadedImage(data,contentType){
+ const extension=IMAGE_TYPES[contentType];
+ if(!extension||!Buffer.isBuffer(data)||!data.length)throw Object.assign(new Error('Upload must be a supported image.'),{status:400});
+ if(data.length>MAX_IMAGE_BYTES)throw Object.assign(new Error('Image must be no larger than 1MB.'),{status:400});
+ return saveImageFile(data,extension)
+}
+async function migrateLegacyImageRef(dataUrl){
+ const match=IMAGE_DATA_RE.exec(String(dataUrl||''));
+ if(!match)throw new Error('Unsupported legacy product image data URL.');
+ const data=Buffer.from(match[2],'base64');
+ if(!data.length||data.toString('base64')!==match[2])throw new Error('Invalid legacy product image data URL.');
+ const extension=match[1].toLowerCase()==='jpeg'?'jpg':match[1].toLowerCase();
+ return saveImageFile(data,extension)
+}
+async function migrateLegacyImageRefs(){
+ for(const{table,idColumn,imageColumn}of[
+  {table:'products',idColumn:'id',imageColumn:'image_url'},
+  {table:'product_images',idColumn:'id',imageColumn:'url'}
+ ]){
+  const{rows}=await db.query(`SELECT ${idColumn},${imageColumn} FROM ${table} WHERE ${imageColumn} ILIKE 'data:image/%'`);
+  for(const row of rows){
+   const imageUrl=await migrateLegacyImageRef(row[imageColumn]);
+   await db.query(`UPDATE ${table} SET ${imageColumn}=$1 WHERE ${idColumn}=$2`,[imageUrl,row[idColumn]])
+  }
+ }
+}
+const imageUploadParser=express.raw({type:Object.keys(IMAGE_TYPES),limit:MAX_IMAGE_BYTES});
+app.post('/admin/products/upload-image',(req,res,next)=>imageUploadParser(req,res,error=>{
+ if(error){
+  if(error.type==='entity.too.large')return res.status(413).json({error:'Image must be no larger than 1MB.'});
+  return next(error)
+ }
+ next()
+}),async(req,res,next)=>{try{
+ const contentType=String(req.get('content-type')||'').split(';')[0].toLowerCase();
+ const imageUrl=await saveUploadedImage(req.body,contentType);
  res.json({image_url:imageUrl})
 }catch(e){if(e.status===400)return res.status(400).json({error:e.message});next(e)}});
 function readProd(b){const p={name:String(b.name||'').trim(),description:String(b.description||'').trim(),category:String(b.category||'').trim()||'General',free_delivery_count:Number(b.free_delivery_count),price:Number(b.price),purchase_price:Number(b.purchase_price||0),stock:Number(b.stock),image_url:String(b.image_url||'').trim(),status:b.status=='inactive'?'inactive':'active',
@@ -574,15 +603,14 @@ function readProd(b){const p={name:String(b.name||'').trim(),description:String(
  if(!p.name||p.name.length>120)e.push('Name is required (max 120 characters)');if(p.description.length>2000)e.push('Description is too long');if(p.category.length>40)e.push('Category is too long');
  if(![0,1,2].includes(p.free_delivery_count))e.push('Free delivery tier must be 0, 1, or 2');
  if(!(p.price>=0)||p.price>1e6)e.push('Price must be 0 or more');if(!(p.purchase_price>=0)||p.purchase_price>1e6)e.push('Purchase price must be 0 or more');if(!Number.isInteger(p.stock)||p.stock<0)e.push('Stock must be a whole number, 0 or more');
- if(p.image_url){if(!isImageRef(p.image_url))e.push('Main image must be an uploaded photo or a URL starting with http://, https:// or /');else if(imageTooBig(p.image_url))e.push('Main image is too large (max 1MB)')}
- for(const u of p.extra_images){if(!isImageRef(u))e.push('Each additional image must be an uploaded photo or a URL starting with http://, https:// or /');else if(imageTooBig(u))e.push('An additional image is too large (max 1MB)')}
+ if(p.image_url&&!isImageRef(p.image_url))e.push('Main image must be an uploaded photo or a URL starting with http://, https:// or /');
+ for(const u of p.extra_images)if(!isImageRef(u))e.push('Each additional image must be an uploaded photo or a URL starting with http://, https:// or /');
  return{p,e}}
 async function saveExtraImages(id,urls){await db.query('DELETE FROM product_images WHERE product_id=$1',[id]);
  for(let i=0;i<urls.length;i++)await db.query('INSERT INTO product_images(product_id,url,sort) VALUES($1,$2,$3)',[id,urls[i],i])}
 app.get('/admin/products/new',(req,res)=>res.send(pform(req,{status:'active',stock:0,category:'General',free_delivery_count:0,purchase_price:0},'/admin/products','Add New Product')));
 app.post('/admin/products',async(req,res,next)=>{try{
  const{p,e}=readProd(req.body);if(e.length)return res.status(400).send(pform(req,p,'/admin/products','Add New Product',e));
- p.image_url=await persistImageRef(p.image_url);p.extra_images=await Promise.all(p.extra_images.map(persistImageRef));
  const{rows}=await db.query('INSERT INTO products(name,description,price,stock,image_url,status,category,purchase_price,free_delivery_count) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id',[p.name,p.description,p.price,p.stock,p.image_url,p.status,p.category,p.purchase_price,p.free_delivery_count]);
  await saveExtraImages(rows[0].id,p.extra_images);res.redirect('/admin/products?msg=Product+added')
 }catch(e){next(e)}});
@@ -606,7 +634,6 @@ app.post('/admin/products/:id',async(req,res,next)=>{try{
  if(!existing.length)return notFound(req,res);
  const{p,e}=readProd(req.body);p.id=id;
  if(e.length)return res.status(400).send(pform(req,p,'/admin/products/'+id,'Edit Product #'+id,e));
- p.image_url=await persistImageRef(p.image_url);p.extra_images=await Promise.all(p.extra_images.map(persistImageRef));
  await db.query('UPDATE products SET name=$1,description=$2,price=$3,stock=$4,image_url=$5,status=$6,category=$7,purchase_price=$8,free_delivery_count=$9 WHERE id=$10',[p.name,p.description,p.price,p.stock,p.image_url,p.status,p.category,p.purchase_price,p.free_delivery_count,id]);
  await saveExtraImages(id,p.extra_images);res.redirect('/admin/products?msg=Product+saved')
 }catch(e){next(e)}});

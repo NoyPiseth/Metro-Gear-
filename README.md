@@ -19,6 +19,9 @@ Express (Node.js) + SQLite. Every page is rendered to HTML ON THE SERVER and sen
 ## Admin login
 URL: `/admin/login`   Username: `admin`   Password: `admin123` (default; set your own with ADMIN_PASSWORD before submitting)
 
+## Product images
+Product image uploads are written as files under `public/uploads/`; PostgreSQL stores only the relative URL (for example, `/uploads/<filename>.jpg`). Existing Base64 product and gallery images are moved to that directory at startup and their database values are replaced with the resulting URLs. To retain uploaded images across restarts or redeploys, configure persistent storage for `public/uploads/`.
+
 ## KHQR payment (Bakong)
 The checkout page shows a **dynamic KHQR code with the exact order amount** (generated with the official `bakong-khqr` SDK), then checks the payment.
 Python sample from the teacher -> Node: `khqr.create_qr` = SDK `generateIndividual`, `khqr.generate_md5` = the `md5` it returns, `khqr.check_payment` = POST `/v1/check_transaction_by_md5` (Bakong Open API).
