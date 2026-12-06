@@ -20,7 +20,7 @@ Express (Node.js) + PostgreSQL. Every page is rendered to HTML ON THE SERVER and
 URL: `/admin/login`   Username: `admin`   Password: `admin123` (default; set your own with ADMIN_PASSWORD before submitting)
 
 ## Product images
-New product image uploads are stored as Base64 data URLs in PostgreSQL (`products.image_url` and `product_images.url`), so they do not depend on files in Render's temporary filesystem. Existing local image paths remain supported. Startup removes the former path-only database constraints and leaves existing image values intact. `GET /api/products` returns the full `image_url` value, including Base64 image data, for active products and excludes products with descriptions over 2,000 characters; descriptions are not included in its response.
+New product image uploads are stored as Base64 data URLs in PostgreSQL (`products.image_url` and `product_images.url`), so they do not depend on files in Render's temporary filesystem. Existing local image paths remain supported. Files committed under the repository's root `uploads/` directory are served at `/uploads/`. Startup removes the former path-only database constraints and leaves existing image values intact. `GET /api/products` returns the full `image_url` value, including Base64 image data, for active products and excludes products with descriptions over 2,000 characters; descriptions are not included in its response.
 
 ## KHQR payment (Bakong)
 The checkout page shows a **dynamic KHQR code with the exact order amount** (generated with the official `bakong-khqr` SDK), then checks the payment.

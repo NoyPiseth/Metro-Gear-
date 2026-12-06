@@ -233,6 +233,7 @@ const apage=(req,title,body)=>`<!doctype html><html lang="en"><head><meta charse
 const app=express();app.disable('x-powered-by');app.set('trust proxy',1);
 app.use((req,res,next)=>{res.set({'X-Content-Type-Options':'nosniff','Referrer-Policy':'strict-origin-when-cross-origin'});next()});
 app.use(express.static(path.join(__dirname,'public'),{maxAge:'1h'}));app.use(express.urlencoded({extended:false,limit:'15mb'}));
+app.use('/uploads',express.static(path.join(__dirname,'uploads'),{maxAge:'1h'}));
 app.use(async(req,res,next)=>{try{let c=cookie(req,'cid');if(!/^[a-f0-9]{32}$/.test(c||'')){c=crypto.randomBytes(16).toString('hex');setCookie(res,'cid',c,'SameSite=Lax; Max-Age=2592000')}
  req.cid=c;req.user=await loadUser(req);req.ck=req.user?'u:'+req.user.email:c;
  const{rows}=await db.query('SELECT COALESCE(SUM(qty),0) n FROM carts WHERE cid=$1',[req.ck]);
