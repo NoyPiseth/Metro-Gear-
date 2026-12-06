@@ -99,7 +99,7 @@ async function seedAdmin(){
  await db.query('INSERT INTO users(email,name,salt,hash,role) VALUES($1,$2,$3,$4,$5)',[email,'Admin',salt,pwHash(pass,salt),'admin']);
  console.log('Admin account ready:',email)}
 
-const STYLE_URL='/style.css?v=20261206-admin-reports';
+const STYLE_URL='/style.css?v=20261206-category-dropdown';
 const floatingCart=req=>`<a class="floating-cart" href="/cart" aria-label="Shopping cart, ${req.cartCount} items"><span class="floating-cart-label">Cart</span><span class="floating-cart-button"><svg width="29" height="29" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h2l2.2 11.1a2 2 0 0 0 2 1.6h8.9a2 2 0 0 0 1.9-1.4L22 8H6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="20" r="1.5" fill="currentColor"/><circle cx="18" cy="20" r="1.5" fill="currentColor"/></svg><span class="cart-count" aria-hidden="true">${req.cartCount}</span></span></a>`;
 const cartScript=`<script>
 const showCartMessage=message=>{
@@ -799,7 +799,6 @@ const reportsScript=`<script>
  let requestSequence=0;
  async function renderReport(url,options={}){
   const requestId=++requestSequence,scrollX=window.scrollX,scrollY=window.scrollY,method=options.method||'GET';
-  const dropdown=document.querySelector('[data-report-category-dropdown]'),dropdownOpen=Boolean(dropdown?.open),dropdownScroll=dropdown?.querySelector('.reports-category-menu')?.scrollTop||0;
   try{
    const headers={Accept:'text/html'};
    if(options.body)headers['Content-Type']='application/x-www-form-urlencoded;charset=UTF-8';
@@ -812,6 +811,7 @@ const reportsScript=`<script>
    }
    const current=document.getElementById('reports-content');
    if(!current)throw new Error('Reports content is no longer available.');
+   const dropdown=document.querySelector('[data-report-category-dropdown]'),dropdownOpen=Boolean(dropdown?.open),dropdownScroll=dropdown?.querySelector('.reports-category-menu')?.scrollTop||0;
    current.replaceWith(next);
    const nextDropdown=document.querySelector('[data-report-category-dropdown]');
    if(nextDropdown&&dropdownOpen){nextDropdown.open=true;const menu=nextDropdown.querySelector('.reports-category-menu');if(menu)menu.scrollTop=dropdownScroll}
@@ -846,6 +846,8 @@ const reportsScript=`<script>
   renderReport(form.action,{method:'POST',body,successMessage:operation==='add'?'Entry added.':'Entry deleted.'})
  });
  document.addEventListener('click',event=>{
+  const dropdown=document.querySelector('[data-report-category-dropdown]');
+  if(dropdown&&!dropdown.contains(event.target))dropdown.open=false;
   const link=event.target instanceof Element?event.target.closest('a.reports-filter-link'):null;
   if(!link)return;
   event.preventDefault();
@@ -1021,7 +1023,7 @@ ${isAll?'<input type="hidden" name="all" value="1">':''}${selectedBrand?`<input 
 <a class="btn ghost reports-filter-link" href="${filterHref({all:true})}">All Time</a>
 <label for="from" style="margin:0">From</label><input id="from" type="date" name="from" value="${esc(from)}" onclick="this.showPicker?.()" ondblclick="this.showPicker?.()">
 <label for="to" style="margin:0">To</label><input id="to" type="date" name="to" value="${esc(to)}" onclick="this.showPicker?.()" ondblclick="this.showPicker?.()">
-<span class="reports-filter-label">Categories</span><details class="reports-category-dropdown" data-report-category-dropdown><summary data-report-category-summary>${categorySummary}</summary><div class="reports-category-menu" role="group" aria-label="Filter product sales by category">${categoryOptions}</div></details>
+<details class="reports-category-dropdown" data-report-category-dropdown><summary data-report-category-summary aria-label="Filter product sales by category">${categorySummary}</summary><div class="reports-category-menu" role="group" aria-label="Filter product sales by category">${categoryOptions}</div></details>
 <button>Apply</button>
 <a class="btn ghost" href="/admin/reports/export?${exportQs}">Export Excel (CSV)</a>
 <button type="button" onclick="window.print()">Export PDF</button>
