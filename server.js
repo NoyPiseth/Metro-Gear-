@@ -99,7 +99,7 @@ async function seedAdmin(){
  await db.query('INSERT INTO users(email,name,salt,hash,role) VALUES($1,$2,$3,$4,$5)',[email,'Admin',salt,pwHash(pass,salt),'admin']);
  console.log('Admin account ready:',email)}
 
-const STYLE_URL='/style.css?v=20261206-admin-dashboard';
+const STYLE_URL='/style.css?v=20261206-admin-responsive-v2';
 const floatingCart=req=>`<a class="floating-cart" href="/cart" aria-label="Shopping cart, ${req.cartCount} items"><span class="floating-cart-label">Cart</span><span class="floating-cart-button"><svg width="29" height="29" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h2l2.2 11.1a2 2 0 0 0 2 1.6h8.9a2 2 0 0 0 1.9-1.4L22 8H6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10" cy="20" r="1.5" fill="currentColor"/><circle cx="18" cy="20" r="1.5" fill="currentColor"/></svg><span class="cart-count" aria-hidden="true">${req.cartCount}</span></span></a>`;
 const cartScript=`<script>
 const showCartMessage=message=>{
