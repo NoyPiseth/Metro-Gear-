@@ -4,6 +4,7 @@ const express=require('express'),{Pool}=require('pg'),crypto=require('crypto'),p
 try{for(const l of fs.readFileSync(path.join(__dirname,'.env'),'utf8').split(/\r?\n/)){const m=l.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);if(m&&!(m[1] in process.env))process.env[m[1]]=m[2].replace(/^["']|["']$/g,'')}}catch(e){}
 const SHOP=process.env.SHOP_NAME||'Metro Gear',SHOP_PHONE=process.env.SHOP_PHONE||'099986184',PROD=process.env.NODE_ENV=='production',PORT=process.env.PORT||3000;
 const db=new Pool({connectionString:process.env.DATABASE_URL,ssl:{rejectUnauthorized:false}});
+db.on('error',error=>console.error('Unexpected PostgreSQL pool error:',error));
 async function initDb(){
  await db.query(`
 CREATE TABLE IF NOT EXISTS products(id SERIAL PRIMARY KEY,name TEXT NOT NULL,description TEXT,price REAL NOT NULL,stock INTEGER NOT NULL DEFAULT 0,image_url TEXT,status TEXT NOT NULL DEFAULT 'active',category TEXT NOT NULL DEFAULT 'General',purchase_price REAL NOT NULL DEFAULT 0,free_delivery_count INTEGER NOT NULL DEFAULT 0);
@@ -22,6 +23,12 @@ CREATE TABLE IF NOT EXISTS expenses(id SERIAL PRIMARY KEY,title TEXT NOT NULL,am
  if(!reportTableRows[0].exists){
   await db.query(fs.readFileSync(path.join(__dirname,'migrations','001-report-other-entries.sql'),'utf8'))
  }
+ await db.query(`
+ALTER TABLE report_other_entries ADD COLUMN IF NOT EXISTS brand VARCHAR(255);
+UPDATE report_other_entries SET brand='Metro Gear' WHERE brand IS NULL OR BTRIM(brand)='';
+ALTER TABLE report_other_entries ALTER COLUMN brand SET DEFAULT 'Metro Gear';
+ALTER TABLE report_other_entries ALTER COLUMN brand SET NOT NULL;
+ALTER TABLE IF EXISTS other_expenses ADD COLUMN IF NOT EXISTS brand VARCHAR(255);`);
  await db.query(`
 ALTER TABLE products DROP CONSTRAINT IF EXISTS products_image_url_path_check;
 ALTER TABLE product_images DROP CONSTRAINT IF EXISTS product_images_url_path_check;`);
@@ -881,7 +888,7 @@ const reportsScript=`<script>
 })();
 </script>`;
 app.post('/admin/reports/other',async(req,res,next)=>{try{
- const description=String(req.body.description||'').trim(),brand=String(req.body.brand||''),amountValue=String(req.body.amount??'').trim(),amount=amountValue===''?NaN:Number(amountValue),entryDate=String(req.body.entry_date||'').trim();
+ const description=String(req.body.description||'').trim(),brand=String(req.body.brand||'Metro Gear'),amountValue=String(req.body.amount??'').trim(),amount=amountValue===''?NaN:Number(amountValue),entryDate=String(req.body.entry_date||'').trim();
  if(!description||description.length>120||!['Metro Gear','Vera Case'].includes(brand)||!Number.isFinite(amount)||Math.abs(amount)>=100000000||entryDate&&!validDate(entryDate))return res.status(400).send('Invalid brand, description, amount, or date');
  await db.query('INSERT INTO report_other_entries(brand,description,amount,entry_date) VALUES($1,$2,$3,$4)',[brand,description,amount,entryDate||new Date().toISOString().slice(0,10)]);
  const qs=reportsReturnQs(req);
@@ -997,10 +1004,10 @@ app.get('/admin/reports',async(req,res,next)=>{try{
  const rangePendingTotal=r2(rangePendingRows[0].total),rangePendingOrders=Number(rangePendingRows[0].n);
  const otherConditions=[],otherParams=[];
  if(!isAll){otherParams.push(from,to);otherConditions.push('entry_date BETWEEN $1::date AND $2::date')}
- if(selectedBrand){otherParams.push(selectedBrand);otherConditions.push(`brand=$${otherParams.length}`)}
+ if(selectedBrand){otherParams.push(selectedBrand);otherConditions.push(`COALESCE(NULLIF(BTRIM(brand),''),'Metro Gear')=$${otherParams.length}`)}
  const otherWhere=otherConditions.length?'WHERE '+otherConditions.join(' AND '):'';
  const[{rows:otherEntries},{rows:otherTotals}]=await Promise.all([
-  db.query(`SELECT * FROM report_other_entries ${otherWhere} ORDER BY entry_date DESC,id DESC`,otherParams),
+  db.query(`SELECT id,COALESCE(NULLIF(BTRIM(brand),''),'Metro Gear') AS brand,description,amount,entry_date FROM report_other_entries ${otherWhere} ORDER BY entry_date DESC,id DESC`,otherParams),
   db.query(`SELECT COALESCE(SUM(amount),0) total FROM report_other_entries ${otherWhere}`,otherParams)
  ]);
  const dateOnly=d=>d instanceof Date?d.toISOString().slice(0,10):String(d).slice(0,10);
@@ -1084,4 +1091,14 @@ app.get('/admin/reports/export',async(req,res,next)=>{try{
 function notFound(req,res){res.status(404).send(page(req,'Not found','<h1>Page not found</h1><p><a href="/">Back to the shop</a></p>'))}
 app.use((req,res)=>notFound(req,res));
 app.use((err,req,res,next)=>{if(res.headersSent)return next(err);console.error(err);res.status(500).send(page(req,'Error','<h1>Something went wrong</h1><p><a href="/">Back to the shop</a></p>'))});
-initDb().then(()=>seedAdmin()).then(()=>app.listen(PORT,()=>console.log(`${SHOP} running on port ${PORT}`))).catch(e=>{console.error('Database init failed:',e);process.exit(1)});
+async function startServer(){
+ try{
+  await initDb();
+  await seedAdmin()
+ }catch(error){
+  console.error('Database startup failed; starting the HTTP server without completed database initialization:',error)
+ }
+ const server=app.listen(PORT,()=>console.log(`${SHOP} running on port ${PORT}`));
+ server.on('error',error=>console.error('HTTP server startup failed:',error))
+}
+startServer().catch(error=>console.error('Server startup failed:',error));
