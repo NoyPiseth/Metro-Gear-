@@ -1008,6 +1008,7 @@ app.get('/admin/reports',async(req,res,next)=>{try{
  const categoryOptions=`<label class="reports-category-option"><input type="checkbox" name="all_categories" value="1" data-report-category data-report-all-categories ${selectedCategories.length?'':'checked'}>All Categories</label>${availableCategories.map(category=>`<label class="reports-category-option"><input type="checkbox" name="categories" value="${esc(category)}" data-report-category data-report-category-option ${selectedCategories.includes(category)?'checked':''}>${esc(category)}</label>`).join('')}`;
  const dateFilterBar=`<form method="get" action="/admin/reports" data-reports-filter-form class="reports-filters no-print" style="margin-bottom:16px">
 ${isAll?'<input type="hidden" name="all" value="1">':''}${selectedBrand?`<input type="hidden" name="brand" value="${esc(selectedBrand)}">`:''}
+<div class="reports-filter-controls">
 <div class="reports-presets">
 <a class="btn ghost reports-filter-link" href="${filterHref({from:todayStr,to:todayStr})}">Today</a>
 <a class="btn ghost reports-filter-link" href="${filterHref({from:weekFrom,to:todayStr})}">This Week</a>
@@ -1018,7 +1019,7 @@ ${isAll?'<input type="hidden" name="all" value="1">':''}${selectedBrand?`<input 
 <label class="reports-date-field" for="to">To<input id="to" type="date" name="to" value="${esc(to)}" onclick="this.showPicker?.()" ondblclick="this.showPicker?.()"></label>
 </div>
 <details class="reports-category-dropdown" data-report-category-dropdown><summary data-report-category-summary aria-label="Filter product sales by category">${categorySummary}</summary><div class="reports-category-menu" role="group" aria-label="Filter product sales by category">${categoryOptions}</div></details>
-<div class="reports-actions">
+</div><div class="reports-actions">
 <button>Apply</button>
 <a class="btn ghost" href="/admin/reports/export?${exportQs}">Export Excel (CSV)</a>
 <button type="button" onclick="window.print()">Export PDF</button>
@@ -1032,10 +1033,10 @@ ${dateFilterBar}
 ${perf.length?`<div class="tw"><table class="report-sales-table"><tr><th>Product Name</th><th>Units Sold</th><th>Revenue</th><th>Cost</th><th>Profit</th></tr>${perf.map(p=>`<tr><td>${p.image_url?`<img src="${esc(p.image_url)}" style="width:36px;height:36px;object-fit:cover;border-radius:6px;vertical-align:middle;margin-right:8px">`:`<span style="display:inline-block;width:36px;height:36px;border-radius:6px;vertical-align:middle;margin-right:8px;background:#eee"></span>`}${esc(p.name)}</td><td>${p.pqty}</td><td>${M(p.prev)}</td><td>${M(p.pcost)}</td><td>${M(p.pprofit)}</td></tr>`).join('')}<tfoot><tr style="font-weight:700"><td>Total</td><td>${perfTotals.qty}</td><td>${M(perfTotals.rev)}</td><td>${M(perfTotals.cost)}</td><td>${M(perfTotals.profit)}</td></tr></tfoot></table></div>`:'<p class="mut">No product sales recorded in this period.</p>'}
 <h2 style="margin-top:28px">Other</h2>
 <form method="post" action="/admin/reports/other?${exportQs}" data-report-mutation="add" class="row reports-other-form no-print">
-<label for="ob" style="margin:0">Brand</label><select id="ob" name="brand" required><option value="" selected disabled>Select a brand</option><option>Metro Gear</option><option>Vera Case</option></select>
-<label for="od" style="margin:0">Description</label><input id="od" name="description" required maxlength="120" placeholder="e.g., FB Boost, refund">
-<label for="oa" style="margin:0">Amount</label><input id="oa" type="number" name="amount" step="0.01" min="-99999999.99" max="99999999.99" required style="width:140px">
-<label for="oe" style="margin:0">Date</label><input id="oe" type="date" name="entry_date" value="${esc(todayStr)}" onclick="this.showPicker?.()" ondblclick="this.showPicker?.()">
+<label class="reports-other-field" for="ob">Brand<select id="ob" name="brand" required><option value="" selected disabled>Select a brand</option><option>Metro Gear</option><option>Vera Case</option></select></label>
+<label class="reports-other-field reports-other-description" for="od">Description<input id="od" name="description" required maxlength="120" placeholder="e.g., FB Boost, refund"></label>
+<label class="reports-other-field" for="oa">Amount<input id="oa" type="number" name="amount" step="0.01" min="-99999999.99" max="99999999.99" required></label>
+<label class="reports-other-field" for="oe">Date<input id="oe" type="date" name="entry_date" value="${esc(todayStr)}" onclick="this.showPicker?.()" ondblclick="this.showPicker?.()"></label>
 <button>Add Entry</button>
 </form>
 <div class="row reports-other-brand-filter no-print" style="margin:12px 0"><label for="other-brand-filter" style="margin:0">Filter by Brand</label><select id="other-brand-filter" data-report-brand-filter data-saved-brand="${esc(selectedBrand)}" style="width:auto;min-width:180px"><option value="" ${selectedBrand?'':'selected'}>All Brands</option>${REPORT_BRANDS.map(brand=>`<option value="${esc(brand)}" ${selectedBrand===brand?'selected':''}>${esc(brand)}</option>`).join('')}</select></div>

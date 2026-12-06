@@ -89,27 +89,32 @@ table{border-collapse:collapse;width:100%;background:var(--card)}th,td{text-alig
 @media print{.no-print,.admin-toast{display:none}}
 
 /* Admin tables stay readable on narrow screens while their wrappers scroll. */
-.tw{-webkit-overflow-scrolling:touch}
-.admin-products-table{min-width:880px}
-.admin-order-history-table{min-width:900px}
-.report-sales-table{min-width:640px}
-.report-other-table{min-width:620px}
+.tw{width:100%;min-width:0;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.tw>table{min-width:600px}
+.tw>.admin-products-table{min-width:880px}
+.tw>.admin-order-history-table{min-width:900px}
+.tw>.report-sales-table{min-width:640px}
+.tw>.report-other-table{min-width:620px}
 .admin-products-table td:nth-child(2),.report-sales-table td:first-child{overflow-wrap:break-word;word-break:normal;line-height:1.45}
-.reports-filters{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.reports-filters{display:flex;flex-direction:column;align-items:stretch;gap:10px}
+.reports-filter-controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .reports-presets,.reports-date-range,.reports-actions{display:flex;align-items:center;gap:8px}
-.reports-date-field{display:flex;align-items:center;gap:6px;margin:0;white-space:nowrap}
+.reports-presets,.reports-date-range{flex:0 0 auto}
+.reports-date-field{display:flex;align-items:center;gap:6px;flex:0 0 auto;margin:0;white-space:nowrap}
 .reports-filters input[type=date]{width:150px}
-.reports-other-form{align-items:flex-end}
-.reports-other-form>label{white-space:nowrap}
-.reports-other-form input[name=description]{flex:1 1 200px}
-.reports-other-form select{flex:1 1 150px}
-.reports-other-form input[type=number]{flex:0 1 140px}
-.reports-other-form input[type=date]{flex:0 1 160px}
+.reports-category-dropdown{flex:0 0 170px}
+.reports-actions{justify-content:flex-end;flex-wrap:wrap}
+.reports-other-form{align-items:flex-end;gap:10px}
+.reports-other-field{display:flex;flex:0 1 150px;flex-direction:column;gap:4px;min-width:130px;margin:0;white-space:nowrap}
+.reports-other-description{flex:1 1 220px}
+.reports-other-field input,.reports-other-field select{display:block;width:100%;min-width:0}
+.reports-other-form input[type=number]{width:100%}
+.reports-other-form>button{flex:0 0 auto}
 .reports-other-entries td:nth-child(3){overflow-wrap:break-word;word-break:normal}
 
 @media(max-width:768px){
  h1,h2,.product-grid>.card h3{overflow-wrap:break-word;word-break:normal;line-height:1.4}
- .admin-products-table{min-width:820px}
+ .tw>.admin-products-table{min-width:820px}
  .admin-products-table td:nth-child(6),.admin-products-table td:nth-child(7){white-space:nowrap}
  .admin-products-table td:nth-child(6),.admin-products-table td:nth-child(7){padding-left:7px;padding-right:7px}
  .admin-products-table .stock-step{width:40px;height:40px;min-width:40px}
@@ -118,7 +123,7 @@ table{border-collapse:collapse;width:100%;background:var(--card)}th,td{text-alig
  .admin-products-table td:nth-child(2) .row{gap:5px}
  .admin-products-table td:nth-child(2) .thumb{width:38px;height:38px}
 
- .admin-order-history-table{min-width:0;border:0;background:transparent}
+ .tw>.admin-order-history-table{min-width:0;border:0;background:transparent}
  .admin-order-history-table tr:first-child{display:none}
  .admin-order-history-table tr:not(:first-child){display:block;margin:0 0 12px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--card)}
  .admin-order-history-table td{display:grid;grid-template-columns:minmax(105px,34%) minmax(0,1fr);gap:10px;padding:8px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
@@ -131,23 +136,24 @@ table{border-collapse:collapse;width:100%;background:var(--card)}th,td{text-alig
  .admin-order-history-table td[colspan]{display:block}
  .admin-order-history-table td[colspan]:before{content:none}
 
- .reports-filters{align-items:stretch;flex-direction:column}
+ .reports-filters,.reports-filter-controls{align-items:stretch;flex-direction:column;width:100%}
  .reports-presets{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
  .reports-presets .btn{min-height:40px;display:flex;align-items:center;justify-content:center;text-align:center;padding:7px 8px}
- .reports-date-range{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+ .reports-date-range{width:100%;display:flex;flex-direction:column;gap:8px}
  .reports-date-field{display:flex;flex-direction:column;align-items:stretch;gap:3px;min-width:0}
+ .reports-filters input[type=date],.reports-other-form input,.reports-other-form select{display:block;width:100%;max-width:100%;min-width:0}
  .reports-filters .reports-date-field input[type=date]{width:100%;min-width:0;min-height:40px;padding:6px}
  .reports-category-dropdown,.reports-category-dropdown>summary{width:100%;min-height:40px}
- .reports-actions{width:100%;flex-wrap:wrap}
+ .reports-actions{width:100%;justify-content:flex-start;flex-wrap:wrap}
  .reports-actions>*{flex:1 1 100%;min-width:0;min-height:40px;text-align:center}
  .reports-category-menu{width:100%}
 
  .reports-other-form{align-items:stretch;flex-direction:column;gap:6px}
- .reports-other-form>label{margin-top:4px!important}
- .reports-other-form input,.reports-other-form select,.reports-other-form input[type=number],.reports-other-form input[type=date]{width:100%;max-width:none;min-height:40px;flex:1 1 auto}
+ .reports-other-field,.reports-other-description{width:100%;min-width:0;flex:1 1 auto;margin:0}
+ .reports-other-form input,.reports-other-form select{width:100%;max-width:100%;min-height:40px;flex:1 1 auto}
  .reports-other-form button{width:100%;min-height:40px;margin-top:6px}
  .reports-other-brand-filter{align-items:stretch;flex-direction:column}
  .reports-other-brand-filter select{width:100%!important;min-height:40px}
 
- .admin-orders-table td select,.reports-filters input,.reports-filters button,.reports-other-form input,.reports-other-form select,.reports-other-form button{min-height:40px}
+ .admin-orders-table td select,.reports-filters input[type=date],.reports-filters button,.reports-other-form input,.reports-other-form select,.reports-other-form button{min-height:40px}
 }
